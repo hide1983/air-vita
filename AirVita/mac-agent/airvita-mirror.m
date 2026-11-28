@@ -1,0 +1,280 @@
+/*
+ * airvita-agent: start / stop AirPlay screen mirroring to the Vita.
+ *
+ * macOS has no public API for this, so the helper drives Control Center
+ * through the accessibility API, like a user would:
+ *   menu bar > Control Center > Screen Mirroring (show details)
+ *   > the "PS Vita" checkbox > Escape.
+ * This is UI automation: a macOS update can change the layout. Every step
+ * prints "# ..." lines that end up in ~/Library/Logs/airvita-agent.log.
+ *
+ * Runs in a fresh helper process: "airvita-agent --mirror <device> <0|1>".
+ * Needs the Accessibility permission.
+ *
+ * Copyright (c) 2026 AirVita contributors. GPL-3.0-or-later.
+ */
+#import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#include <stdio.h>
+#include <unistd.h>
+
+#include "airvita-window.h"
+
+#define AX_ID CFSTR("AXIdentifier")
+
+typedef BOOL (^ax_pred_t)(AXUIElementRef el);
+
+static CFTypeRef copy_attr(AXUIElementRef el, CFStringRef attr)
+{
+    CFTypeRef v = NULL;
+    if (AXUIElementCopyAttributeValue(el, attr, &v) != kAXErrorSuccess) return NULL;
+    return v;
+}
+
+static NSString *str_attr(AXUIElementRef el, CFStringRef attr)
+{
+    CFTypeRef v = copy_attr(el, attr);
+    if (!v) return nil;
+    if (CFGetTypeID(v) == CFStringGetTypeID()) return (__bridge_transfer NSString *) v;
+    CFRelease(v);
+    return nil;
+}
+
+static int int_attr(AXUIElementRef el, CFStringRef attr)
+{
+    CFTypeRef v = copy_attr(el, attr);
+    int r = -1;
+    if (!v) return r;
+    if (CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef) v, kCFNumberIntType, &r);
+    else if (CFGetTypeID(v) == CFBooleanGetTypeID()) r = CFBooleanGetValue((CFBooleanRef) v) ? 1 : 0;
+    CFRelease(v);
+    return r;
+}
+
+/* depth-first search, returns a retained element */
+static AXUIElementRef find_el(AXUIElementRef root, ax_pred_t pred, int depth)
+{
+    if (pred(root)) return (AXUIElementRef) CFRetain(root);
+    if (depth <= 0) return NULL;
+    CFTypeRef kids = copy_attr(root, kAXChildrenAttribute);
+    if (!kids) return NULL;
+    AXUIElementRef found = NULL;
+    if (CFGetTypeID(kids) == CFArrayGetTypeID()) {
+        CFArrayRef arr = (CFArrayRef) kids;
+        for (CFIndex i = 0; i < CFArrayGetCount(arr) && !found; i++)
+            found = find_el((AXUIElementRef) CFArrayGetValueAtIndex(arr, i), pred, depth - 1);
+    }
+    CFRelease(kids);
+    return found;
+}
+
+/* search every window of an application */
+static AXUIElementRef find_in_windows(AXUIElementRef app, ax_pred_t pred, int depth)
+{
+    CFTypeRef wins = copy_attr(app, kAXWindowsAttribute);
+    if (!wins) return NULL;
+    AXUIElementRef found = NULL;
+    if (CFGetTypeID(wins) == CFArrayGetTypeID()) {
+        CFArrayRef arr = (CFArrayRef) wins;
+        for (CFIndex i = 0; i < CFArrayGetCount(arr) && !found; i++)
+            found = find_el((AXUIElementRef) CFArrayGetValueAtIndex(arr, i), pred, depth);
+    }
+    CFRelease(wins);
+    return found;
+}
+
+static AXUIElementRef wait_in_windows(AXUIElementRef app, ax_pred_t pred, int depth, int timeout_ms)
+{
+    for (int t = 0; t <= timeout_ms; t += 100) {
+        AXUIElementRef el = find_in_windows(app, pred, depth);
+        if (el) return el;
+        usleep(100 * 1000);
+    }
+    return NULL;
+}
+
+static void describe_checkboxes(AXUIElementRef app)
+{
+    ax_pred_t logger = ^BOOL(AXUIElementRef el) {
+        NSString *role = str_attr(el, kAXRoleAttribute);
+        if ([role isEqualToString:@"AXCheckBox"]) {
+            printf("# case à cocher : id=\"%s\" description=\"%s\" titre=\"%s\" valeur=%d\n",
+                   (str_attr(el, AX_ID) ?: @"").UTF8String, (str_attr(el, kAXDescriptionAttribute) ?: @"").UTF8String,
+                   (str_attr(el, kAXTitleAttribute) ?: @"").UTF8String, int_attr(el, kAXValueAttribute));
+        }
+        return NO;   /* keep walking */
+    };
+    AXUIElementRef none = find_in_windows(app, logger, 12);
+    if (none) CFRelease(none);
+}
+
+/* the custom "show details" action of the Screen Mirroring module */
+static BOOL show_details(AXUIElementRef el)
+{
+    CFArrayRef names = NULL;
+    BOOL done = NO;
+    if (AXUIElementCopyActionNames(el, &names) == kAXErrorSuccess && names) {
+        for (CFIndex i = 0; i < CFArrayGetCount(names) && !done; i++) {
+            NSString *n = (__bridge NSString *) CFArrayGetValueAtIndex(names, i);
+            printf("# action : %s\n", [n stringByReplacingOccurrencesOfString:@"\n" withString:@" | "].UTF8String);
+            if ([n rangeOfString:@"show details" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                done = AXUIElementPerformAction(el, (__bridge CFStringRef) n) == kAXErrorSuccess;
+            }
+        }
+        CFRelease(names);
+    }
+    if (!done) done = AXUIElementPerformAction(el, kAXPressAction) == kAXErrorSuccess;
+    return done;
+}
+
+static void press_escape(void)
+{
+    for (int i = 0; i < 2; i++) {
+        CGEventRef down = CGEventCreateKeyboardEvent(NULL, 53, true);
+        CGEventRef up = CGEventCreateKeyboardEvent(NULL, 53, false);
+        CGEventPost(kCGHIDEventTap, down);
+        CGEventPost(kCGHIDEventTap, up);
+        CFRelease(down);
+        CFRelease(up);
+        usleep(150 * 1000);
+    }
+}
+
+/* macOS 15.2+ may ask "Mirror / Extend" before starting: press the confirm button */
+static void confirm_if_asked(AXUIElementRef cc)
+{
+    NSArray *labels = @[ @"Start Mirroring", @"Démarrer la recopie", @"Lancer la recopie",
+                         @"Commencer la recopie", @"Recopier", @"Start", @"Démarrer", @"OK" ];
+    ax_pred_t is_confirm = ^BOOL(AXUIElementRef el) {
+        if (![str_attr(el, kAXRoleAttribute) isEqualToString:@"AXButton"]) return NO;
+        NSString *title = str_attr(el, kAXTitleAttribute) ?: str_attr(el, kAXDescriptionAttribute);
+        if (!title.length) return NO;
+        for (NSString *l in labels)
+            if ([title caseInsensitiveCompare:l] == NSOrderedSame) return YES;
+        return NO;
+    };
+
+    NSMutableArray *apps = [NSMutableArray array];
+    [apps addObject:@((int) 0)];   /* placeholder for Control Center itself */
+    for (NSString *bid in @[ @"com.apple.AirPlayUIAgent" ]) {
+        for (NSRunningApplication *ra in [NSRunningApplication runningApplicationsWithBundleIdentifier:bid])
+            [apps addObject:@(ra.processIdentifier)];
+    }
+    for (int t = 0; t < 15; t++) {
+        for (NSNumber *p in apps) {
+            AXUIElementRef app = p.intValue ? AXUIElementCreateApplication(p.intValue) : (AXUIElementRef) CFRetain(cc);
+            AXUIElementRef b = find_in_windows(app, is_confirm, 12);
+            if (b) {
+                printf("# confirmation : \"%s\"\n", (str_attr(b, kAXTitleAttribute) ?: @"?").UTF8String);
+                AXUIElementPerformAction(b, kAXPressAction);
+                CFRelease(b);
+                CFRelease(app);
+                return;
+            }
+            CFRelease(app);
+        }
+        usleep(200 * 1000);
+    }
+}
+
+int airvita_mirror_main(const char *device, int on)
+{
+    @autoreleasepool {
+        setvbuf(stdout, NULL, _IOLBF, 0);
+
+        NSDictionary *opts = @{ (__bridge NSString *) kAXTrustedCheckOptionPrompt: @YES };
+        if (!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef) opts)) {
+            printf("ERR autoriser airvita-agent : Réglages Système > Confidentialité et sécurité > Accessibilité\n");
+            return 2;
+        }
+
+        NSString *dev = [NSString stringWithUTF8String:device ? device : "PS Vita"];
+        NSArray *ccs = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.controlcenter"];
+        if (!ccs.count) {
+            printf("ERR Centre de contrôle introuvable\n");
+            return 3;
+        }
+        AXUIElementRef cc = AXUIElementCreateApplication(((NSRunningApplication *) ccs.firstObject).processIdentifier);
+        AXUIElementSetMessagingTimeout(cc, 3.0f);
+
+        NSString *dev_id = [@"screen-mirroring-device-" stringByAppendingString:dev];
+        ax_pred_t is_device = ^BOOL(AXUIElementRef el) {
+            if (![str_attr(el, kAXRoleAttribute) isEqualToString:@"AXCheckBox"]) return NO;
+            NSString *ident = str_attr(el, AX_ID), *desc = str_attr(el, kAXDescriptionAttribute);
+            NSString *title = str_attr(el, kAXTitleAttribute);
+            return [ident isEqualToString:dev_id] || (desc && [desc caseInsensitiveCompare:dev] == NSOrderedSame) ||
+                   (title && [title caseInsensitiveCompare:dev] == NSOrderedSame);
+        };
+
+        /* 1. a dedicated "Screen Mirroring" menu bar item opens the device list directly */
+        ax_pred_t is_mirror_extra = ^BOOL(AXUIElementRef el) {
+            NSString *ident = str_attr(el, AX_ID);
+            return [ident hasPrefix:@"com.apple.menuextra."] &&
+                   ([ident rangeOfString:@"mirroring" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                    [ident rangeOfString:@"airplay" options:NSCaseInsensitiveSearch].location != NSNotFound);
+        };
+        ax_pred_t is_cc_extra = ^BOOL(AXUIElementRef el) {
+            return [str_attr(el, AX_ID) isEqualToString:@"com.apple.menuextra.controlcenter"];
+        };
+
+        AXUIElementRef checkbox = NULL;
+        AXUIElementRef extra = find_el(cc, is_mirror_extra, 4);
+        if (extra) {
+            printf("# élément « Recopie de l'écran » de la barre des menus : %s\n", (str_attr(extra, AX_ID) ?: @"").UTF8String);
+            AXUIElementPerformAction(extra, kAXPressAction);
+            CFRelease(extra);
+            checkbox = wait_in_windows(cc, is_device, 12, 2500);
+            if (!checkbox) press_escape();
+        }
+
+        /* 2. otherwise: Control Center > Screen Mirroring > show details */
+        if (!checkbox) {
+            extra = find_el(cc, is_cc_extra, 4);
+            if (!extra) {
+                printf("ERR icône du Centre de contrôle introuvable dans la barre des menus\n");
+                CFRelease(cc);
+                return 4;
+            }
+            AXUIElementPerformAction(extra, kAXPressAction);
+            CFRelease(extra);
+
+            ax_pred_t is_module = ^BOOL(AXUIElementRef el) {
+                return [str_attr(el, AX_ID) isEqualToString:@"controlcenter-screen-mirroring"];
+            };
+            AXUIElementRef module = wait_in_windows(cc, is_module, 8, 2500);
+            if (!module) {
+                printf("ERR module « Recopie de l'écran » introuvable dans le Centre de contrôle\n");
+                press_escape();
+                CFRelease(cc);
+                return 5;
+            }
+            show_details(module);
+            CFRelease(module);
+            checkbox = wait_in_windows(cc, is_device, 12, 4000);
+        }
+
+        if (!checkbox) {
+            printf("# « %s » absent de la liste. Éléments vus :\n", dev.UTF8String);
+            describe_checkboxes(cc);
+            press_escape();
+            CFRelease(cc);
+            printf("ERR « %s » introuvable dans Recopie de l'écran (AirVita est-il lancé ?)\n", dev.UTF8String);
+            return 6;
+        }
+
+        int value = int_attr(checkbox, kAXValueAttribute);
+        printf("# « %s » trouvé, état actuel %d\n", dev.UTF8String, value);
+        if (value != (on ? 1 : 0)) {
+            AXUIElementPerformAction(checkbox, kAXPressAction);
+            if (on) confirm_if_asked(cc);
+        }
+        CFRelease(checkbox);
+        usleep(300 * 1000);
+        press_escape();
+        CFRelease(cc);
+
+        if (value == (on ? 1 : 0)) printf("OK recopie déjà %s\n", on ? "active" : "arrêtée");
+        else printf("OK recopie %s\n", on ? "demandée" : "arrêtée");
+        return 0;
+    }
+}

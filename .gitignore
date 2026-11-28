@@ -1,0 +1,14 @@
+# compilation
+build/
+dist/
+*.vpk
+*.skprx
+*.velf
+*.self
+*.o
+*.obj
+
+# divers
+.DS_Store
+log.txt
+*.tgz

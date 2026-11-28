@@ -1,2 +1,40 @@
-# air-vita
-Homebrew to connect PS vita to a mac using air play
+# AirVita
+
+Homebrew PS Vita qui transforme la console en **écran AirPlay pour le Mac** (recopie d'écran avec le son) et en **manette** pour les jeux du Mac.
+
+- **Recopie d'écran** : la Vita apparaît comme un écran AirPlay (« PS Vita ») dans le Centre de contrôle du Mac. Vidéo H.264 décodée par la puce de la Vita, son AAC-ELD / ALAC.
+- **Manette** : en Bluetooth (la Vita se présente comme une manette PS4 ou Pro Controller), ou en Wi-Fi avec l'adaptateur **AirVita Pad** (ESP32-S3 branché sur le Mac, vu comme une manette PS4 filaire).
+- **Pilotage du Mac depuis la Vita** (agent du Mac) : lancer la recopie, ouvrir / fermer des applications, les afficher en plein écran sur la Vita.
+- **Installer AirVita** : application Mac qui installe tout sans connaissance technique.
+
+Testé sur PS Vita en firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell).
+
+## Contenu du dépôt
+
+| Dossier | Rôle |
+|---|---|
+| [`AirVita/`](AirVita/README.md) | l'application Vita (récepteur AirPlay, son, manette, menu) |
+| [`AirVita/mac-agent/`](AirVita/mac-agent) | l'agent du Mac (applications, plein écran, lancement de la recopie) |
+| [`AirVita/esp32-pad/`](AirVita/esp32-pad/README.md) | micrologiciel de l'adaptateur manette Wi-Fi (ESP32-S3) |
+| [`AirVita/installer/`](AirVita/installer/README.md) | l'assistant d'installation pour Mac et le script qui fabrique la version à distribuer |
+| [`vita-ns-controller/`](vita-ns-controller/README.md) | le plugin noyau de manette Bluetooth (version modifiée, voir plus bas) |
+
+## Installation rapide
+
+**Pour tout le monde** : télécharger l'assistant « Installer AirVita » (onglet *Releases*) et suivre ses étapes.
+
+**Pour compiler** (VitaSDK, outils de développement d'Apple) :
+
+```sh
+cd AirVita/installer
+bash make_release.sh      # compile le plugin, AirVita, l'agent et l'assistant
+```
+
+Ou séparément : voir [`AirVita/README.md`](AirVita/README.md).
+
+## Licences et origine du code
+
+- **AirVita** : GPL-3.0 (voir [`LICENSE`](LICENSE)). Il contient une copie modifiée de la bibliothèque AirPlay d'[UxPlay](https://github.com/FDH2/UxPlay) (GPL-3.0) dans `AirVita/uxplay_lib/`.
+- **vita-ns-controller** : licence MIT ([`vita-ns-controller/LICENSE`](vita-ns-controller/LICENSE)), d'après [kyokuheishin/vita-ns-controller](https://github.com/kyokuheishin/vita-ns-controller). Modifications : émulation DualShock 4 Bluetooth (`protocol/ds4.c`), lecture des touches par le noyau, prise en charge d'AirVita, délais de reconnexion et journal horodaté.
+
+Projet non affilié à Sony ni à Apple. PlayStation, PS Vita et DualShock sont des marques de Sony Interactive Entertainment ; AirPlay et macOS sont des marques d'Apple.
