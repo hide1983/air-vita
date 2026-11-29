@@ -103,6 +103,7 @@ install_vitasdk() {
 
 # vdpm packages: "<package> <file that proves it is installed>"
 VITA_PACKAGES="
+taihen arm-vita-eabi/include/taihen.h
 zlib arm-vita-eabi/lib/libz.a
 libpng arm-vita-eabi/lib/libpng.a
 libvita2d arm-vita-eabi/include/vita2d.h

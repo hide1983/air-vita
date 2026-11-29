@@ -62,7 +62,7 @@ Le plus simple : l'assistant **Installer AirVita** (voir [installer/README.md](i
 Il faut [VitaSDK](https://vitasdk.org) et ces paquets (`make_release.sh` les installe tout seul s'ils manquent, et propose même d'installer VitaSDK) :
 
 ```sh
-vdpm install zlib libpng libvita2d openssl-1.1.1 curl expat   # pas le paquet « openssl » (1.0.2, en conflit)
+vdpm install taihen zlib libpng libvita2d openssl-1.1.1 curl expat   # pas le paquet « openssl » (1.0.2, en conflit)
 vdpm install lame mpg123 ffmpeg                               # son et client Moonlight
 ```
 
