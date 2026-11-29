@@ -5,25 +5,51 @@
 # through VitaShell's FTP server (open VitaShell and press SELECT).
 #
 #   bash fetch_vita_screenshots.sh 192.168.1.73
-set -euo pipefail
+set -uo pipefail
 ip="${1:?usage: $0 <Vita IP address shown by VitaShell>}"
-base="ftp://$ip:1337/ux0:/picture/SCREENSHOT"
+port="${2:-1337}"
 out="$(cd "$(dirname "$0")" && pwd)/screenshots/vita"
 mkdir -p "$out"
-ftp() { curl -s --disable-epsv --ftp-method nocwd --connect-timeout 5 "$@"; }
 
-list=$(ftp --list-only "$base/") || { echo "VitaShell FTP not reachable at $ip:1337 (VitaShell open, SELECT pressed?)"; exit 1; }
-n=0
-for entry in $list; do
-    entry=${entry%$'\r'}
-    case "$entry" in
-        *.jpg|*.JPG|*.png|*.PNG|*.bmp|*.BMP) files="$entry"; dir="" ;;
-        *) dir="$entry/"; files=$(ftp --list-only "$base/$dir" | tr -d '\r') || continue ;;
-    esac
-    for f in $files; do
-        case "$f" in *.jpg|*.JPG|*.png|*.PNG|*.bmp|*.BMP) ;; *) continue ;; esac
-        [ -f "$out/$f" ] && continue
-        ftp -o "$out/$f" "$base/$dir$f" && n=$((n + 1)) && echo "  $dir$f"
-    done
+ftp() { curl -sS --disable-epsv --ftp-method nocwd --connect-timeout 5 --max-time 60 "$@"; }
+
+# "ls -l" lines of a folder (VitaShell answers LIST, not always NLST)
+list_dir() { ftp "ftp://$ip:$port/$1"; }
+names() { awk '{ n = $9; for (i = 10; i <= NF; i++) n = n " " $i; sub(/\r$/, "", n); if (n != "." && n != "..") print substr($1, 1, 1) "\t" n }'; }
+
+if ! root=$(list_dir "" 2>&1); then
+    echo "VitaShell FTP not reachable at $ip:$port: $root"
+    echo "-> VitaShell open on the Vita, SELECT pressed, same Wi-Fi as the Mac?"
+    exit 1
+fi
+
+base=""
+for b in "ux0:/picture/SCREENSHOT/" "ux0:/picture/"; do
+    if list_dir "$b" >/dev/null 2>&1; then base="$b"; break; fi
 done
+if [ -z "$base" ]; then
+    echo "No ux0:picture folder on the Vita: take screenshots first (PS + START)."
+    exit 1
+fi
+echo "Looking in $base"
+
+n=0
+fetch_folder() {   # fetch_folder <ftp path ending with /> <depth>
+    local dir="$1" depth="$2" kind name
+    while IFS=$'\t' read -r kind name; do
+        [ -n "$name" ] || continue
+        if [ "$kind" = d ]; then
+            [ "$depth" -lt 2 ] && fetch_folder "$dir$name/" $((depth + 1))
+            continue
+        fi
+        case "$name" in *.jpg|*.JPG|*.jpeg|*.png|*.PNG|*.bmp|*.BMP) ;; *) continue ;; esac
+        local dest="$out/${name// /_}"
+        [ -f "$dest" ] && continue
+        if ftp -o "$dest" "ftp://$ip:$port/$dir$name"; then
+            n=$((n + 1))
+            echo "  $dir$name"
+        fi
+    done < <(list_dir "$dir" 2>/dev/null | names)
+}
+fetch_folder "$base" 0
 echo "$n new screenshot(s) in $out"
