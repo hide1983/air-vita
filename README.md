@@ -67,6 +67,13 @@ shasum -a 256 -c SHA256SUMS.txt                                      # file unch
 
 Each release also links its [VirusTotal](https://www.virustotal.com) reports. A kernel plugin or an app not signed by Apple can trigger a false alarm in one or two antivirus engines.
 
+| v1.0 file | VirusTotal |
+|---|---|
+| `Installer-AirVita-01.00.zip` | [report](https://www.virustotal.com/gui/file/a2a27731b0c5c42578e6e00db115ab26314f2f5ebc39253a11962f614c2229ec) |
+| `AirVita.vpk` | [report](https://www.virustotal.com/gui/file/2a96d6f09b91f7609654b90c6b2bc717243ec26c728e3cec2c5628bb6702b51e) |
+| `vita_ns_controller.skprx` | [report](https://www.virustotal.com/gui/file/8e3cf47451d186e504613d28c825a4152739696f68aeaf796a761ef71e3d70a6) |
+| `airvita_remote_pad.suprx` | [report](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
+
 ## Repository content
 
 | Folder | Role |
