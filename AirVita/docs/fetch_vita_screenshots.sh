@@ -15,8 +15,9 @@ mkdir -p "$out"
 
 ftp() { curl -sS --disable-epsv --ftp-method nocwd --connect-timeout 5 --max-time 60 "$@"; }
 
-# "ls -l" lines of a folder (VitaShell answers LIST, not always NLST)
-list_dir() { ftp "ftp://$ip:$port/$1"; }
+# "ls -l" lines of a folder (VitaShell answers LIST, not always NLST).
+# The path goes to VitaShell as "/ux0:/..." ("//" in the URL: absolute path).
+list_dir() { ftp "ftp://$ip:$port/${1:+/}$1"; }
 names() { awk '{ n = $9; for (i = 10; i <= NF; i++) n = n " " $i; sub(/\r$/, "", n); if (n != "." && n != "..") print substr($1, 1, 1) "\t" n }'; }
 
 if ! root=$(list_dir "" 2>&1); then
@@ -37,6 +38,10 @@ for b in $folder "ux0:/picture/SCREENSHOT/" "ux0:/picture/"; do
     echo "  nothing in $b"
 done
 if [ -z "$base" ]; then
+    echo "What VitaShell answers (for the developer):"
+    echo "--- /"; printf '%s\n' "$root" | head -n 8
+    echo "--- /ux0:/"; list_dir "ux0:/" 2>&1 | head -n 12
+    echo "--- /ux0:/picture/"; list_dir "ux0:/picture/" 2>&1 | head -n 8
     echo "No screenshot found in ux0:/picture/SCREENSHOT/ (take some with PS + START)."
     echo "Give it as second argument, e.g.: $0 $ip ux0:/picture/SCREENSHOT/"
     exit 1
@@ -55,7 +60,7 @@ fetch_folder() {   # fetch_folder <ftp path ending with /> <depth>
         case "$name" in *.jpg|*.JPG|*.jpeg|*.png|*.PNG|*.bmp|*.BMP) ;; *) continue ;; esac
         local dest="$out/${name// /_}"
         [ -f "$dest" ] && continue
-        if ftp -o "$dest" "ftp://$ip:$port/$dir$name"; then
+        if ftp -o "$dest" "ftp://$ip:$port//$dir$name"; then
             n=$((n + 1))
             echo "  $dir$name"
         fi
