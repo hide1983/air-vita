@@ -40,6 +40,33 @@ Testé sur PS Vita en firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) et macOS
 | **Jeu à distance** (facultatif, expérimental) | [Sunshine](https://github.com/LizardByte/Sunshine) sur le Mac ; hors de la maison, une box qui redirige les ports (ou UPnP) |
 | **Compiler soi-même** | [VitaSDK](https://vitasdk.org), outils de développement d'Apple, cmake, environ 2 Go libres (programme de l'ESP32 compris) : `make_release.sh` installe ce qui manque |
 
+## Sécurité
+
+AirVita est un logiciel libre (GPL-3.0) : tout ce qui tourne sur la Vita et sur le Mac est compilé depuis ce dépôt. Aucun scan ne peut prouver qu'un programme est sans malware : voici donc ce que fait chaque partie, et comment vérifier ce que tu télécharges.
+
+**Ce que fait chaque partie**
+
+| Partie | Où | Accès |
+|---|---|---|
+| AirVita (`AirVita.vpk`) | appli Vita | réseau local uniquement : récepteur AirPlay, agent du Mac, adaptateur Wi-Fi, Sunshine (jeu à distance) |
+| `vita_ns_controller.skprx` | plugin **noyau** de la Vita (taiHEN), manette Bluetooth seulement | la pile Bluetooth de la Vita ; il reste inactif sur un autre firmware que 3.60 |
+| `airvita_remote_pad.suprx` | plugin utilisateur de la Vita, chargé **seulement** dans les applis Moonlight | envoie les touches à l'adaptateur Wi-Fi |
+| Agent du Mac (`airvita-agent`) | LaunchAgent, ton compte utilisateur | TCP 47800 / UDP 47801 sur le réseau local ; ouvre ou ferme **seulement** les applis de `apps.txt`, **seulement** pour une Vita que tu as autorisée ; l'accès **Accessibilité** sert à déplacer les fenêtres et à cliquer dans Recopie de l'écran du Centre de contrôle |
+| Assistant | appli Mac | FTP de VitaShell, l'agent, l'ESP32-S3 en USB ; il ne télécharge que les applis Moonlight que tu coches (depuis leurs pages GitHub) et, si tu le demandes, ton adresse IP publique (api.ipify.org) |
+
+Pas de télémétrie, pas de compte, aucune donnée envoyée ailleurs. Fichiers sur le Mac : `~/Library/Application Support/AirVita/` et `~/Library/LaunchAgents/com.airvita.agent.plist` ; désinstallation avec `AirVita/mac-agent/uninstall.sh`.
+
+**Analyse du code** — CodeQL de GitHub analyse le code source ; les résultats sont publics dans l'[onglet Security](https://github.com/hide1983/air-vita/security/code-scanning).
+
+**Vérifier un téléchargement** — les fichiers des versions sont compilés par [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) à partir du code de la version, avec une attestation de provenance signée et `SHA256SUMS.txt` :
+
+```sh
+gh attestation verify Installer-AirVita-1.0.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
+shasum -a 256 -c SHA256SUMS.txt                                      # fichier intact ?
+```
+
+Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com). Un plugin noyau ou une appli non signée par Apple peut déclencher une fausse alerte chez un ou deux antivirus.
+
 ## Contenu du dépôt
 
 | Dossier | Rôle |

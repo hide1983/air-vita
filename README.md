@@ -40,6 +40,33 @@ Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) and a
 | **Remote play** (optional, experimental) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
 | **Building it yourself** | [VitaSDK](https://vitasdk.org), Apple developer tools, cmake, about 2 GB free (ESP32 firmware included): `make_release.sh` installs what is missing |
 
+## Security
+
+AirVita is open source (GPL-3.0): everything that runs on the Vita and the Mac is built from this repository. No scan can prove that a program is free of malware, so here is what each part does, and how to check what you download.
+
+**What each part does**
+
+| Part | Runs | Access |
+|---|---|---|
+| AirVita (`AirVita.vpk`) | Vita app | local network only: AirPlay receiver, Mac agent, Wi-Fi adapter, Sunshine (remote play) |
+| `vita_ns_controller.skprx` | Vita **kernel** plugin (taiHEN), Bluetooth controller only | the Vita's Bluetooth stack; it stays inactive on firmware other than 3.60 |
+| `airvita_remote_pad.suprx` | Vita user plugin, loaded **only** in the Moonlight apps | sends the buttons to the Wi-Fi adapter |
+| Mac agent (`airvita-agent`) | LaunchAgent, your user account | TCP 47800 / UDP 47801 on the local network; opens or quits **only** the apps of `apps.txt`, **only** for a Vita you approved; the **Accessibility** permission is used to move windows and click Control Center's Screen Mirroring |
+| Installer | Mac app | VitaShell FTP, the agent, the ESP32-S3 over USB; it downloads only the Moonlight apps you tick (from their GitHub releases) and, if you ask for it, your public IP address (api.ipify.org) |
+
+No telemetry, no account, no data sent anywhere else. Files on the Mac: `~/Library/Application Support/AirVita/` and `~/Library/LaunchAgents/com.airvita.agent.plist`; uninstall with `AirVita/mac-agent/uninstall.sh`.
+
+**Code scanning** — GitHub CodeQL scans the source; results are public in the [Security tab](https://github.com/hide1983/air-vita/security/code-scanning).
+
+**Checking a download** — release files are built by [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) from the tagged source, with a signed build provenance attestation and `SHA256SUMS.txt`:
+
+```sh
+gh attestation verify Installer-AirVita-1.0.zip -R hide1983/air-vita   # built from this repository?
+shasum -a 256 -c SHA256SUMS.txt                                      # file unchanged?
+```
+
+Each release also links its [VirusTotal](https://www.virustotal.com) reports. A kernel plugin or an app not signed by Apple can trigger a false alarm in one or two antivirus engines.
+
 ## Repository content
 
 | Folder | Role |

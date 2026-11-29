@@ -13,6 +13,7 @@
 #   AIRVITA_LANG=fr|en    langue des messages / language of the messages      [macOS]
 #   DEPS=ON|OFF           étape 0 : vérifier et installer ce qui manque (VitaSDK,
 #                         paquets vdpm, cmake, outils d'Apple)                [ON]
+#   DEPS_YES=1            répondre oui tout seul (installer VitaSDK), pour la CI [0]
 #
 # Builds everything (AirVita, controller plugins, Mac agent, installer) and makes
 # "Installer AirVita.app" + a .zip to share. Same options as above.
@@ -41,7 +42,8 @@ fail() { printf '\n\033[31m%s%s\033[0m\n' "$(t 'Erreur : ' 'Error: ')" "$*"; exi
 
 VITASDK_URL="https://vitasdk.org"
 interactive() { [ -t 0 ] && [ -t 1 ]; }
-ask_yes() {   # ask_yes "question" : yes by default, no when nobody can answer
+ask_yes() {   # ask_yes "question" : yes by default, no when nobody can answer (DEPS_YES=1: yes)
+    [ "${DEPS_YES:-0}" = 1 ] && { echo "$1 -> yes (DEPS_YES=1)"; return 0; }
     interactive || return 1
     local a
     printf '%s %s ' "$1" "$(t "[O/n]" "[Y/n]")"

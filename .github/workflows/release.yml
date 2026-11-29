@@ -1,0 +1,66 @@
+# Builds every AirVita file from this repository's source on GitHub's machines,
+# publishes SHA-256 checksums and build provenance attestations, so that anyone
+# can check that a downloaded file comes from this exact source:
+#   gh attestation verify <file> -R hide1983/air-vita
+#
+# Runs by hand (Actions tab > Release build > Run workflow) or when a tag v* is
+# pushed; a tag also creates the GitHub release with the files.
+name: Release build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write        # create the release
+  id-token: write        # sign the attestations (Sigstore)
+  attestations: write    # store the attestations
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build everything (make_release.sh)
+        env:
+          VITASDK: /usr/local/vitasdk
+          DEPS_YES: '1'           # install VitaSDK and its packages without asking
+          AIRVITA_LANG: en
+        run: bash AirVita/installer/make_release.sh
+
+      - name: Collect the files and their checksums
+        run: |
+          mkdir -p release
+          cp AirVita/installer/dist/Installer-AirVita-*.zip release/
+          cp AirVita/build/airvita.vpk release/AirVita.vpk
+          cp vita-ns-controller/build/vita_ns_controller.skprx release/
+          cp AirVita/remote-pad/build/airvita_remote_pad.suprx release/
+          cd release
+          shasum -a 256 * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/*.zip
+            release/*.vpk
+            release/*.skprx
+            release/*.suprx
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airvita-${{ github.ref_name }}
+          path: release/
+
+      - name: Create the GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" release/* \
+            --title "AirVita ${GITHUB_REF_NAME}" \
+            --notes "Built by GitHub Actions from commit ${GITHUB_SHA}. Check a file: \`gh attestation verify <file> -R ${GITHUB_REPOSITORY}\`, or compare it with SHA256SUMS.txt."
