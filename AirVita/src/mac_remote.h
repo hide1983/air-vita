@@ -60,6 +60,9 @@ void mac_remote_request_airplays(void);
 void mac_remote_request_airplay(const char *name);
 /* last list, -1 before the first answer */
 int mac_remote_get_airplays(mac_airplay_t *out, int max);
+/* 1 when the mirroring was moved to another AirPlay screen (its name in out):
+ * the applications shown "on the Vita" go there, full screen */
+int mac_remote_get_show_target(char *out, int out_len);
 
 /* which Mac screen the Vita shows while mirroring */
 #define MAC_REMOTE_MAX_SCREENS 7

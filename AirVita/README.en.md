@@ -126,6 +126,8 @@ The green dot shows what the Vita displays right now. The choice is applied righ
 
 On the **MAC SCREEN** page, the **OTHER AIRPLAY** button lists the AirPlay screens the Mac sees (Apple TV, AirPlay TV, another Vita…), as in Control Center > Screen Mirroring. Touching a screen sends the mirroring there instead of the Vita (the agent ticks that screen, then unticks the Vita); touching **This Vita** brings it back to the Vita, with the Mac screen chosen above. The screen being mirrored is colored, with a green dot. To make the list, the agent opens Control Center for a few seconds on the Mac.
 
+While the mirroring is on another screen, the applications follow: in **MAC APPS**, OPEN (with `app_fullscreen=1`) and ON "…" move the application to that screen and put it full screen. If the other screen is a separate display, the window goes to it; if it mirrors a Mac screen, it goes to the screen it mirrors. The agent remembers that screen (`airplay_target.txt`) until the mirroring comes back to the Vita (**This Vita** or **START MIRRORING**).
+
 ### Full screen on the Vita
 
 In OPEN mode, the application is also moved to the Vita screen and put full screen (`app_fullscreen=0` to stop that).

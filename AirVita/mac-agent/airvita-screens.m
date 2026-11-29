@@ -74,17 +74,22 @@ CGDirectDisplayID airvita_vita_display(const char *hint_c, CGDirectDisplayID *mi
         uint32_t n = online_displays(ids);
         CGDirectDisplayID vita = 0;
 
-        /* separate display (or master of its mirror set): NSScreen has its name */
+        /* separate display (or master of its mirror set): NSScreen has its name.
+         * The hint's name first, "Vita" only if no screen has it. */
+        CGDirectDisplayID by_vita = 0;
         for (NSScreen *s in [NSScreen screens]) {
             NSString *name = @"";
             if (@available(macOS 10.15, *)) {
                 if (s.localizedName) name = s.localizedName;
             }
-            if (name_matches(name, hint)) {
-                vita = (CGDirectDisplayID) [s.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+            CGDirectDisplayID did = (CGDirectDisplayID) [s.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+            if (hint.length && [name rangeOfString:hint options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                vita = did;
                 break;
             }
+            if (!by_vita && name_matches(name, nil)) by_vita = did;
         }
+        if (!vita) vita = by_vita;
 
         /* mirroring: the Vita is hidden behind the screen it copies, so it has
          * no NSScreen. Take the external display that mirrors another one. */

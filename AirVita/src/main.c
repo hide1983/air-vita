@@ -792,18 +792,45 @@ static void draw_apps_page(vita2d_pgf *font, const mac_app_t *apps, int count, i
                                    : TR("Choisis-les sur le Mac avec l'assistant Installer AirVita", "Pick them on the Mac with the AirVita Installer"));
     }
 
-    /* hint */
-    const char *hint = list_open && app_mode == APP_MODE_SHOW ? TR("Toucher une application pour l'afficher en plein écran sur la Vita", "Touch an application to show it full screen on the Vita")
-                     : app_mode == APP_MODE_SHOW ? TR("Toucher une application ouverte pour l'afficher en plein écran sur la Vita", "Touch an open application to show it full screen on the Vita")
-                     : app_mode == APP_MODE_QUIT ? TR("Toucher une application pour la fermer", "Touch an application to quit it")
-                     : cfg.app_fullscreen ? TR("Point vert = déjà ouverte  ·  toucher pour l'ouvrir en plein écran sur la Vita", "Green dot = already open  ·  touch to open it full screen on the Vita")
-                                          : TR("Point vert = déjà ouverte  ·  toucher pour l'ouvrir", "Green dot = already open  ·  touch to open it");
-    ui_text(font, 40, 410, 0.6f, UI_DIM, hint);
+    /* hint: the applications go to the Vita, or to the AirPlay screen the mirroring was moved to */
+    char target[64], hint_buf[192], mode_buf[96];
+    int other = mac_remote_get_show_target(target, sizeof(target));
+    if (other) {
+        if (app_mode == APP_MODE_QUIT)
+            snprintf(hint_buf, sizeof(hint_buf), "%s", TR("Toucher une application pour la fermer", "Touch an application to quit it"));
+        else if (app_mode == APP_MODE_SHOW)
+            snprintf(hint_buf, sizeof(hint_buf), TR("Toucher une application ouverte pour l'afficher en plein écran sur « %s »",
+                                                    "Touch an open application to show it full screen on \"%s\""), target);
+        else if (cfg.app_fullscreen)
+            snprintf(hint_buf, sizeof(hint_buf), TR("Point vert = déjà ouverte  ·  toucher pour l'ouvrir en plein écran sur « %s »",
+                                                    "Green dot = already open  ·  touch to open it full screen on \"%s\""), target);
+        else
+            snprintf(hint_buf, sizeof(hint_buf), "%s", TR("Point vert = déjà ouverte  ·  toucher pour l'ouvrir", "Green dot = already open  ·  touch to open it"));
+    } else {
+        snprintf(hint_buf, sizeof(hint_buf), "%s",
+                 list_open && app_mode == APP_MODE_SHOW ? TR("Toucher une application pour l'afficher en plein écran sur la Vita", "Touch an application to show it full screen on the Vita")
+                 : app_mode == APP_MODE_SHOW ? TR("Toucher une application ouverte pour l'afficher en plein écran sur la Vita", "Touch an open application to show it full screen on the Vita")
+                 : app_mode == APP_MODE_QUIT ? TR("Toucher une application pour la fermer", "Touch an application to quit it")
+                 : cfg.app_fullscreen ? TR("Point vert = déjà ouverte  ·  toucher pour l'ouvrir en plein écran sur la Vita", "Green dot = already open  ·  touch to open it full screen on the Vita")
+                                      : TR("Point vert = déjà ouverte  ·  toucher pour l'ouvrir", "Green dot = already open  ·  touch to open it"));
+    }
+    const char *hint = hint_buf;
+    ui_text_fit(font, 40, 410, 880, 0.6f, UI_DIM, hint);
 
     /* bottom buttons */
     draw_button(font, &app_buttons[APB_REFRESH], TR("Actualiser", "Refresh"), UI_TILE);
     const char *mode = app_mode == APP_MODE_QUIT ? TR("Mode : fermer", "Mode: quit")
                      : app_mode == APP_MODE_SHOW ? TR("Mode : sur la Vita", "Mode: on the Vita") : TR("Mode : ouvrir", "Mode: open");
+    if (other && app_mode == APP_MODE_SHOW) {
+        char shortname[20];   /* the button is narrow: keep whole UTF-8 characters */
+        snprintf(shortname, sizeof(shortname), "%.14s", target);
+        size_t k = strlen(shortname);
+        while (k > 0 && ((unsigned char) shortname[k - 1] & 0xC0) == 0x80) k--;
+        if (k > 0 && (unsigned char) shortname[k - 1] >= 0xC0) k--;
+        if (strlen(target) > 14) shortname[k] = 0;
+        snprintf(mode_buf, sizeof(mode_buf), TR("Mode : sur %s", "Mode: on %s"), shortname);
+        mode = mode_buf;
+    }
     unsigned int mode_bg = app_mode == APP_MODE_QUIT ? RGBA8(185, 56, 72, 255)
                          : app_mode == APP_MODE_SHOW ? RGBA8(37, 99, 180, 255) : UI_ACCENT;
     draw_button(font, &app_buttons[APB_MODE], mode, mode_bg);

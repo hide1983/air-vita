@@ -125,9 +125,13 @@ static AXError set_size(AXUIElementRef win, CGSize s)
 
 /* screen whose name contains the hint; bounds are in the same global
  * top-left coordinates as the accessibility API */
+/* the screen whose name contains the hint (the Vita, or the AirPlay screen the
+ * mirroring was moved to); "Vita" only when no screen has the hint's name */
 static int find_screen(NSString *hint, CGRect *bounds, NSString **name_out)
 {
-    int found = 0;
+    int found = 0, fallback = 0;
+    CGRect fallback_bounds = CGRectZero;
+    NSString *fallback_name = nil;
     for (NSScreen *s in [NSScreen screens]) {
         NSString *name = @"?";
         if (@available(macOS 10.15, *)) {
@@ -138,14 +142,21 @@ static int find_screen(NSString *hint, CGRect *bounds, NSString **name_out)
         CGRect b = CGDisplayBounds(did);
         printf("# screen \"%s\" %.0fx%.0f at %.0f,%.0f%s\n", name.UTF8String, b.size.width, b.size.height,
                b.origin.x, b.origin.y, CGDisplayIsMain(did) ? " (main)" : "");
-        if (found) continue;
-        BOOL match = hint.length && [name rangeOfString:hint options:NSCaseInsensitiveSearch].location != NSNotFound;
-        if (!match) match = [name rangeOfString:@"Vita" options:NSCaseInsensitiveSearch].location != NSNotFound;
-        if (match) {
+        if (!found && hint.length && [name rangeOfString:hint options:NSCaseInsensitiveSearch].location != NSNotFound) {
             *bounds = b;
             *name_out = name;
             found = 1;
         }
+        if (!fallback && [name rangeOfString:@"Vita" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            fallback_bounds = b;
+            fallback_name = name;
+            fallback = 1;
+        }
+    }
+    if (!found && fallback) {
+        *bounds = fallback_bounds;
+        *name_out = fallback_name;
+        found = 1;
     }
     return found;
 }

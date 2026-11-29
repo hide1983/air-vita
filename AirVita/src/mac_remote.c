@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdarg.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -72,6 +73,7 @@ static char detected_name[64];
 static char detected_ip[32];
 
 static mac_airplay_t airplays[MAC_REMOTE_MAX_AIRPLAY];
+static char show_target[64];   /* "" = this Vita */
 static int airplay_count = -1;
 
 static mac_screen_t screens[MAC_REMOTE_MAX_SCREENS];
@@ -494,6 +496,15 @@ static void do_request(int type, const char *name, int pid)
     snprintf(line, sizeof(line), "LANG %s", i18n_en ? "en" : "fr");
     if (send_line(&c, line) < 0 || read_line(&c, line, sizeof(line), REPLY_TIMEOUT_MS) <= 0) goto io_error;
 
+    /* where the applications go: this Vita, or the AirPlay screen the mirroring was moved to */
+    if (send_line(&c, "TARGET") < 0 || read_line(&c, line, sizeof(line), REPLY_TIMEOUT_MS) <= 0) goto io_error;
+    lock_acquire();
+    if (!strncmp(line, "TARGET ", 7) && strcasecmp(line + 7, dev_name))
+        snprintf(show_target, sizeof(show_target), "%.63s", line + 7);
+    else
+        show_target[0] = 0;
+    lock_release();
+
     if (type == REQ_SUNPIN) {
         /* the built-in Moonlight client is pairing: let the agent type the PIN into Sunshine */
         snprintf(line, sizeof(line), "SUNPIN %s", name);
@@ -512,6 +523,11 @@ static void do_request(int type, const char *name, int pid)
         if (send_line(&c, line) < 0) goto io_error;
         if (read_line(&c, line, sizeof(line), 75000) <= 0) goto io_error;
         LOG("mac: AIRPLAY %s -> %s", name, line);
+        if (!strncmp(line, "OK", 2)) {
+            lock_acquire();
+            snprintf(show_target, sizeof(show_target), "%s", strcasecmp(name, dev_name) ? name : "");
+            lock_release();
+        }
         set_status(TR("Mac : %.100s", "Mac: %.100s"), !strncmp(line, "OK ", 3) ? line + 3 : line);
         type = REQ_AIRPLAYS;   /* then refresh the list */
     }
@@ -830,6 +846,15 @@ void mac_remote_request_airplay(const char *name)
 {
     if (!name || !name[0]) return;
     request(REQ_AIRPLAY, name);
+}
+
+int mac_remote_get_show_target(char *out, int out_len)
+{
+    lock_acquire();
+    int other = show_target[0] != 0;
+    if (out && out_len > 0) snprintf(out, out_len, "%s", show_target);
+    lock_release();
+    return other;
 }
 
 int mac_remote_get_airplays(mac_airplay_t *out, int max)

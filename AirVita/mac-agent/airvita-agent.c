@@ -18,8 +18,12 @@
  *       MIRROR <0|1>                 -> OK <detail> | ERR <reason>
  *           (start / stop AirPlay screen mirroring to this Vita)
  *       AIRPLAYS                     -> DEV <on 0|1> <name> ..., END   (AirPlay screens seen by the Mac)
+ *       TARGET                       -> TARGET <name>   (screen the applications go to: the Vita
+ *                                       or the AirPlay screen the mirroring was moved to)
  *       AIRPLAY <name>               -> OK <detail> | ERR <reason>
- *           (mirror to that AirPlay screen instead of this Vita; its own name = back to the Vita)
+ *           (mirror to that AirPlay screen instead of this Vita; its own name = back to the Vita).
+ *           While mirroring goes to another screen, SHOW / SHOWPID move the
+ *           applications to that screen (airplay_target.txt).
  *       SCREENS                      -> SCREEN <id> <main> <w> <h> <name> ...
  *                                       VITA <id|0> <mirrored screen|0>, CUR <choice>, END
  *       SCREEN <main|ext|id|auto>    -> OK <detail> | ERR <reason>
@@ -90,6 +94,8 @@ static char tokens_path[1200];
 static char icons_dir[1200];
 static char sunshine_netrc[1200];
 static char screen_path[1200];
+static char target_path[1200];   /* airplay_target.txt: AirPlay screen the mirroring was moved to */
+static pthread_mutex_t target_lock = PTHREAD_MUTEX_INITIALIZER;
 static char mac_name[128] = "Mac";
 static char self_path[PATH_MAX];
 
@@ -833,6 +839,38 @@ static int handshake(client_t *c, const char *line)
     return send_str(c, "OK %s", mac_name);
 }
 
+/* AirPlay screen the mirroring was moved to ("" = the Vita itself), kept across restarts */
+static void set_airplay_target(const char *name)
+{
+    pthread_mutex_lock(&target_lock);
+    if (name && name[0]) {
+        FILE *f = fopen(target_path, "w");
+        if (f) {
+            fprintf(f, "%s\n", name);
+            fclose(f);
+        }
+    } else {
+        unlink(target_path);
+    }
+    pthread_mutex_unlock(&target_lock);
+}
+
+/* where SHOW puts the applications: the other AirPlay screen if the mirroring
+ * was moved there, otherwise the Vita */
+static void show_hint(const client_t *c, char *out, size_t len)
+{
+    char buf[80] = "";
+    pthread_mutex_lock(&target_lock);
+    FILE *f = fopen(target_path, "r");
+    if (f) {
+        if (!fgets(buf, sizeof(buf), f)) buf[0] = 0;
+        fclose(f);
+    }
+    pthread_mutex_unlock(&target_lock);
+    trim(buf);
+    snprintf(out, len, "%s", buf[0] ? buf : c->vita_name);
+}
+
 /* AirPlay screens seen by the Mac (Control Center list), from a fresh helper */
 static void send_airplays(client_t *c)
 {
@@ -871,6 +909,7 @@ static void switch_airplay(client_t *c, const char *target)
         send_str(c, "%s", reply);
         return;
     }
+    set_airplay_target(back ? NULL : target);
     if (back) {
         /* the screen chosen on the Vita, once the AirPlay display is there */
         pthread_t t;
@@ -959,8 +998,10 @@ static void *client_thread(void *arg)
                 send_str(c, "%s", TRL(c->en, "ERR non autorisée (absente de apps.txt)", "ERR not allowed (not in apps.txt)"));
                 continue;
             }
-            show_app(a, c->vita_name, reply, sizeof(reply), c->en);
-            logmsg("show \"%s\" on \"%s\" for %s: %s", a->name, c->vita_name, c->ip, reply);
+            char where[80];
+            show_hint(c, where, sizeof(where));
+            show_app(a, where, reply, sizeof(reply), c->en);
+            logmsg("show \"%s\" on \"%s\" for %s: %s", a->name, where, c->ip, reply);
             send_str(c, "%s", reply);
         } else if (!strcmp(line, "RUNNING")) {
             send_running(c);
@@ -985,7 +1026,9 @@ static void *client_thread(void *arg)
                 continue;
             }
             snprintf(pidstr, sizeof(pidstr), "%d", pid);
-            char *argv_show[] = { self_path, "--showpid", pidstr, c->vita_name, NULL };
+            char where[80];
+            show_hint(c, where, sizeof(where));
+            char *argv_show[] = { self_path, "--showpid", pidstr, where, NULL };
             char *argv_quit[] = { self_path, "--quitpid", pidstr, NULL };
             run_helper(show ? argv_show : argv_quit, show ? "showpid" : "quitpid", reply, sizeof(reply), c->en);
             logmsg("%s %d for %s: %s", show ? "show" : "quit", pid, c->ip, reply);
@@ -997,12 +1040,17 @@ static void *client_thread(void *arg)
             logmsg("mirror %s to \"%s\" for %s: %s", on ? "on" : "off", c->vita_name, c->ip, reply);
             send_str(c, "%s", reply);
             if (on && !strncmp(reply, "OK", 2)) {
+                set_airplay_target(NULL);
                 /* the screen chosen on the Vita, once the AirPlay display is there */
                 pthread_t t;
                 char *name = strdup(c->vita_name);
                 if (name && pthread_create(&t, NULL, screen_after_mirror, name) == 0) pthread_detach(t);
                 else free(name);
             }
+        } else if (!strcmp(line, "TARGET")) {
+            char where[80];
+            show_hint(c, where, sizeof(where));
+            send_str(c, "TARGET %.63s", where);
         } else if (!strcmp(line, "AIRPLAYS")) {
             send_airplays(c);
         } else if (!strncmp(line, "AIRPLAY ", 8)) {
@@ -1191,6 +1239,7 @@ int main(int argc, char **argv_main)
     snprintf(icons_dir, sizeof(icons_dir), "%s/icons", data_dir);
     snprintf(sunshine_netrc, sizeof(sunshine_netrc), "%s/sunshine.netrc", data_dir);
     snprintf(screen_path, sizeof(screen_path), "%s/screen.txt", data_dir);
+    snprintf(target_path, sizeof(target_path), "%s/airplay_target.txt", data_dir);
     snprintf(lang_path, sizeof(lang_path), "%s/lang.txt", data_dir);
     ensure_files();
 
