@@ -122,6 +122,10 @@ Le bouton **ÉCRAN DU MAC** (dans la carte d'état du menu) ouvre la liste des �
 
 Le point vert indique ce que la Vita affiche en ce moment. Le choix est appliqué tout de suite si la recopie tourne, et l'agent le garde (`screen.txt` dans `~/Library/Application Support/AirVita`) pour le réappliquer après chaque **LANCER LA RECOPIE**. L'agent passe par CoreGraphics (le même réglage que « Recopier » dans Réglages Système > Moniteurs), sans permission supplémentaire.
 
+### Passer la recopie sur un autre écran AirPlay
+
+Sur la page **ÉCRAN DU MAC**, le bouton **AUTRE AIRPLAY** liste les écrans AirPlay que voit le Mac (Apple TV, téléviseur compatible AirPlay, autre Vita…), comme dans Centre de contrôle > Recopie de l'écran. Toucher un écran y envoie la recopie à la place de la Vita (l'agent coche l'écran puis décoche la Vita) ; toucher **Cette Vita** la ramène sur la Vita, avec l'écran du Mac choisi plus haut. L'écran en cours de recopie est en couleur, avec un point vert. Pour faire la liste, l'agent ouvre le Centre de contrôle quelques secondes sur le Mac.
+
 ### Plein écran sur la Vita
 
 En mode OUVRIR, l'application est aussi placée sur l'écran de la Vita et mise en plein écran (`app_fullscreen=0` pour ne plus le faire).

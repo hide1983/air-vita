@@ -44,7 +44,7 @@ typedef struct {
 static icon_t icons[ICON_SLOTS];
 
 enum { REQ_NONE = 0, REQ_LIST, REQ_OPEN, REQ_QUIT, REQ_SHOW, REQ_DISCOVER, REQ_MIRROR,
-       REQ_RUNNING, REQ_SHOWPID, REQ_QUITPID, REQ_SUNPIN, REQ_SCREENS, REQ_SCREEN };
+       REQ_RUNNING, REQ_SHOWPID, REQ_QUITPID, REQ_SUNPIN, REQ_SCREENS, REQ_SCREEN, REQ_AIRPLAYS, REQ_AIRPLAY };
 
 static SceKernelLwMutexWork lock;
 static SceUID thread_id = -1;
@@ -70,6 +70,9 @@ static char status[128];
 static char mac_name[64];
 static char detected_name[64];
 static char detected_ip[32];
+
+static mac_airplay_t airplays[MAC_REMOTE_MAX_AIRPLAY];
+static int airplay_count = -1;
 
 static mac_screen_t screens[MAC_REMOTE_MAX_SCREENS];
 static int screen_count = -1;
@@ -502,6 +505,51 @@ static void do_request(int type, const char *name, int pid)
         goto out;
     }
 
+    if (type == REQ_AIRPLAY) {
+        set_status(TR("Recopie vers « %.60s »... (le Mac ouvre le Centre de contrôle)",
+                      "Mirroring to \"%.60s\"... (the Mac opens Control Center)"), name);
+        snprintf(line, sizeof(line), "AIRPLAY %s", name);
+        if (send_line(&c, line) < 0) goto io_error;
+        if (read_line(&c, line, sizeof(line), 75000) <= 0) goto io_error;
+        LOG("mac: AIRPLAY %s -> %s", name, line);
+        set_status(TR("Mac : %.100s", "Mac: %.100s"), !strncmp(line, "OK ", 3) ? line + 3 : line);
+        type = REQ_AIRPLAYS;   /* then refresh the list */
+    }
+
+    if (type == REQ_AIRPLAYS) {
+        if (!name[0]) set_status("%s", TR("Liste des écrans AirPlay (le Mac ouvre le Centre de contrôle)...",
+                                          "AirPlay screen list (the Mac opens Control Center)..."));
+        if (send_line(&c, "AIRPLAYS") < 0) goto io_error;
+        mac_airplay_t list[MAC_REMOTE_MAX_AIRPLAY];
+        int count = 0;
+        for (;;) {
+            if (read_line(&c, line, sizeof(line), 45000) <= 0) goto io_error;
+            if (!strcmp(line, "END")) break;
+            if (!strncmp(line, "ERR", 3)) {
+                if (!strncmp(line, "ERR unknown", 11))
+                    set_status(TR("Mac : %.100s (mettre à jour l'agent avec l'assistant)",
+                                  "Mac: %.100s (update the agent with the installer)"), line);
+                else
+                    set_status(TR("Mac : %.100s", "Mac: %.100s"), line + (line[3] == ' ' ? 4 : 3));
+                break;
+            }
+            int on = 0, off = 0;
+            if (sscanf(line, "DEV %d %n", &on, &off) >= 1 && off > 0 && count < MAC_REMOTE_MAX_AIRPLAY) {
+                list[count].on = on != 0;
+                snprintf(list[count].name, sizeof(list[count].name), "%s", line + off);
+                count++;
+            }
+        }
+        lock_acquire();
+        memcpy(airplays, list, sizeof(list[0]) * count);
+        airplay_count = count;
+        lock_release();
+        if (!name[0] && !strncmp(line, "END", 3))
+            set_status(TR("%d écran(s) AirPlay vu(s) par %s", "%d AirPlay screen(s) seen by %s"), count, mac_name);
+        send_line(&c, "BYE");
+        goto out;
+    }
+
     if (type == REQ_SCREEN) {
         set_status(TR("Changement d'écran sur %s...", "Changing screen on %s..."), mac_name);
         snprintf(line, sizeof(line), "SCREEN %s", name);
@@ -776,6 +824,22 @@ void mac_remote_request_show_pid(int pid, const char *name) { if (pid > 1) reque
 void mac_remote_request_quit_pid(int pid, const char *name) { if (pid > 1) request_pid(REQ_QUITPID, name, pid); }
 void mac_remote_request_mirror(int on) { request(REQ_MIRROR, on ? "1" : "0"); }
 void mac_remote_request_screens(void) { request(REQ_SCREENS, NULL); }
+void mac_remote_request_airplays(void) { request(REQ_AIRPLAYS, NULL); }
+
+void mac_remote_request_airplay(const char *name)
+{
+    if (!name || !name[0]) return;
+    request(REQ_AIRPLAY, name);
+}
+
+int mac_remote_get_airplays(mac_airplay_t *out, int max)
+{
+    lock_acquire();
+    int n = airplay_count < max ? airplay_count : max;
+    if (out && n > 0) memcpy(out, airplays, sizeof(airplays[0]) * n);
+    lock_release();
+    return n;
+}
 
 void mac_remote_request_screen(const char *choice)
 {

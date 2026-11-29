@@ -122,6 +122,10 @@ The **MAC SCREEN** button (in the menu's status card) opens the list of the Mac'
 
 The green dot shows what the Vita displays right now. The choice is applied right away if mirroring is running, and the agent keeps it (`screen.txt` in `~/Library/Application Support/AirVita`) to apply it again after each **START MIRRORING**. The agent uses CoreGraphics (the same setting as "Mirror" in System Settings > Displays), with no extra permission.
 
+### Moving the mirroring to another AirPlay screen
+
+On the **MAC SCREEN** page, the **OTHER AIRPLAY** button lists the AirPlay screens the Mac sees (Apple TV, AirPlay TV, another Vita…), as in Control Center > Screen Mirroring. Touching a screen sends the mirroring there instead of the Vita (the agent ticks that screen, then unticks the Vita); touching **This Vita** brings it back to the Vita, with the Mac screen chosen above. The screen being mirrored is colored, with a green dot. To make the list, the agent opens Control Center for a few seconds on the Mac.
+
 ### Full screen on the Vita
 
 In OPEN mode, the application is also moved to the Vita screen and put full screen (`app_fullscreen=0` to stop that).

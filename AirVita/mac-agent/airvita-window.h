@@ -35,6 +35,9 @@ int airvita_show_main(const char *target, int is_path, const char *screen_hint);
  * Same output convention as airvita_show_main.
  */
 int airvita_mirror_main(const char *device, int on);
+/* "airvita-agent --airplay-list": AirPlay screens of Screen Mirroring,
+ * "DEV <on 0|1> <name>" lines then "OK <n>" */
+int airvita_airplay_list_main(void);
 
 /* ordinary running applications, sorted by name: "RUN <pid> <name>" lines, then "OK <n>" */
 #define AIRVITA_MAX_RUNNING 16

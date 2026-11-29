@@ -17,6 +17,9 @@
  *           (48x48 application icon, for the Vita list)
  *       MIRROR <0|1>                 -> OK <detail> | ERR <reason>
  *           (start / stop AirPlay screen mirroring to this Vita)
+ *       AIRPLAYS                     -> DEV <on 0|1> <name> ..., END   (AirPlay screens seen by the Mac)
+ *       AIRPLAY <name>               -> OK <detail> | ERR <reason>
+ *           (mirror to that AirPlay screen instead of this Vita; its own name = back to the Vita)
  *       SCREENS                      -> SCREEN <id> <main> <w> <h> <name> ...
  *                                       VITA <id|0> <mirrored screen|0>, CUR <choice>, END
  *       SCREEN <main|ext|id|auto>    -> OK <detail> | ERR <reason>
@@ -39,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdarg.h>
 #include <ctype.h>
 #include <errno.h>
@@ -403,6 +407,12 @@ int airvita_mirror_main(const char *device, int on)
     (void) device; (void) on;
     printf("ERR MIRROR needs macOS\n");
     return 1;
+}
+
+int airvita_airplay_list_main(void)
+{
+    printf("DEV 1 PS Vita\nDEV 0 Salon\nOK 2\n");   /* host test only */
+    return 0;
 }
 
 int airvita_screens_main(const char *hint)
@@ -823,6 +833,60 @@ static int handshake(client_t *c, const char *line)
     return send_str(c, "OK %s", mac_name);
 }
 
+/* AirPlay screens seen by the Mac (Control Center list), from a fresh helper */
+static void send_airplays(client_t *c)
+{
+    char out[8192];
+    char *argv[] = { self_path, "--airplay-list", NULL };
+    pthread_mutex_lock(&mirror_lock);
+    int ret = run_capture_lang(argv, out, sizeof(out), c->en);
+    pthread_mutex_unlock(&mirror_lock);
+    char *save = NULL, err[300] = "";
+    int n = 0;
+    for (char *l = strtok_r(out, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        trim(l);
+        int on = 0, off = 0;
+        if (sscanf(l, "DEV %d %n", &on, &off) >= 1 && off > 0 && n < 12) {
+            send_str(c, "DEV %d %.63s", on ? 1 : 0, l + off);
+            n++;
+        } else if (!strncmp(l, "ERR", 3)) {
+            snprintf(err, sizeof(err), "%.250s", l);
+        } else if (l[0] == '#') {
+            logmsg("  airplay: %s", l + 1);
+        }
+    }
+    logmsg("airplay list for %s: %d screen(s), status %d", c->ip, n, ret);
+    if (!n && err[0]) send_str(c, "%s", err);
+    else send_str(c, "END");
+}
+
+/* mirroring goes to another AirPlay screen; the Vita's own name brings it back */
+static void switch_airplay(client_t *c, const char *target)
+{
+    char reply[300], reply2[300];
+    int back = !strcasecmp(target, c->vita_name);
+    mirror(target, 1, reply, sizeof(reply), c->en);
+    logmsg("airplay to \"%s\" for %s: %s", target, c->ip, reply);
+    if (strncmp(reply, "OK", 2)) {
+        send_str(c, "%s", reply);
+        return;
+    }
+    if (back) {
+        /* the screen chosen on the Vita, once the AirPlay display is there */
+        pthread_t t;
+        char *name = strdup(c->vita_name);
+        if (name && pthread_create(&t, NULL, screen_after_mirror, name) == 0) pthread_detach(t);
+        else free(name);
+        send_str(c, "%s", TRL(c->en, "OK recopie revenue sur la Vita", "OK mirroring back on the Vita"));
+        return;
+    }
+    /* macOS may mirror to both: stop the Vita */
+    sleep(1);
+    mirror(c->vita_name, 0, reply2, sizeof(reply2), c->en);
+    logmsg("  then stop \"%s\": %s", c->vita_name, reply2);
+    send_str(c, TRL(c->en, "OK recopie passée sur « %.60s »", "OK mirroring moved to \"%.60s\""), target);
+}
+
 /* screen list for the Vita, from a fresh helper process */
 static void send_screens(client_t *c)
 {
@@ -939,6 +1003,14 @@ static void *client_thread(void *arg)
                 if (name && pthread_create(&t, NULL, screen_after_mirror, name) == 0) pthread_detach(t);
                 else free(name);
             }
+        } else if (!strcmp(line, "AIRPLAYS")) {
+            send_airplays(c);
+        } else if (!strncmp(line, "AIRPLAY ", 8)) {
+            const char *target = line + 8;
+            int bad = !target[0] || strlen(target) > 63;
+            for (const char *p = target; *p && !bad; p++) if ((unsigned char) *p < 32) bad = 1;
+            if (bad) send_str(c, "%s", TRL(c->en, "ERR nom d'écran invalide", "ERR invalid screen name"));
+            else switch_airplay(c, target);
         } else if (!strcmp(line, "SCREENS")) {
             send_screens(c);
         } else if (!strncmp(line, "SCREEN ", 7)) {
@@ -1079,6 +1151,8 @@ int main(int argc, char **argv_main)
         return airvita_show_main(argv_main[2], atoi(argv_main[3]), argv_main[4]);
     if (argc >= 4 && !strcmp(argv_main[1], "--mirror"))
         return airvita_mirror_main(argv_main[2], atoi(argv_main[3]));
+    if (argc >= 2 && !strcmp(argv_main[1], "--airplay-list"))
+        return airvita_airplay_list_main();
     if (argc >= 3 && !strcmp(argv_main[1], "--screens"))
         return airvita_screens_main(argv_main[2]);
     if (argc >= 5 && !strcmp(argv_main[1], "--screen"))

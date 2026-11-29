@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <ctype.h>
+#include <strings.h>
 
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
@@ -543,10 +544,18 @@ static const button_t screen_button = { 712, 130, 194, 72, "ECRAN" };
 #define SCR_H 62
 #define SCR_ENTRIES (1 + MAC_REMOTE_MAX_SCREENS)
 
-enum { SCB_REFRESH = 0, SCB_AUTO, SCB_BACK, SCB_COUNT };
+enum { SCB_REFRESH = 0, SCB_AUTO, SCB_AIRPLAY, SCB_BACK, SCB_COUNT };
 static const button_t screen_buttons[SCB_COUNT] = {
+    { 40, 424, 205, 64, "Actualiser" },
+    { 265, 424, 205, 64, "Réglage du Mac" },
+    { 490, 424, 205, 64, "Autre AirPlay" },
+    { 715, 424, 205, 64, "Retour" },
+};
+
+/* "Autre écran AirPlay" page: same grid as the screens */
+enum { APB_REFRESH = 0, APB_BACK, APB_COUNT };
+static const button_t airplay_buttons[APB_COUNT] = {
     { 40, 424, 280, 64, "Actualiser" },
-    { 340, 424, 280, 64, "Réglage du Mac" },
     { 640, 424, 280, 64, "Retour" },
 };
 
@@ -874,8 +883,64 @@ static void draw_screens_page(vita2d_pgf *font, unsigned int exit_hold)
 
     draw_button(font, &screen_buttons[SCB_REFRESH], TR("Actualiser", "Refresh"), UI_TILE);
     draw_button(font, &screen_buttons[SCB_AUTO], TR("Réglage du Mac", "Mac setting"), !strcmp(choice, "auto") ? UI_ACCENT : UI_TILE);
+    draw_button(font, &screen_buttons[SCB_AIRPLAY], TR("Autre AirPlay", "Other AirPlay"), UI_TILE);
     draw_button(font, &screen_buttons[SCB_BACK], TR("Retour", "Back"), UI_TILE);
 
+    draw_exit_bar(font, exit_hold);
+}
+
+static int is_this_vita(const char *airplay_name)
+{
+    return !strcasecmp(airplay_name, cfg.name);
+}
+
+static void draw_airplay_page(vita2d_pgf *font, unsigned int exit_hold)
+{
+    char mac[64], line[192];
+    mac_airplay_t list[MAC_REMOTE_MAX_AIRPLAY];
+    int n = mac_remote_get_airplays(list, MAC_REMOTE_MAX_AIRPLAY);
+    ui_background(mirroring);
+
+    mac_remote_get_mac_name(mac, sizeof(mac));
+    ui_text_bold(font, 40, 66, 1.3f, UI_TEXT, TR("Recopier sur un autre écran", "Mirror to another screen"));
+    snprintf(line, sizeof(line), TR("Écrans AirPlay vus par %s : Apple TV, téléviseur, autre Vita...",
+                                    "AirPlay screens seen by %s: Apple TV, TV, another Vita..."),
+             mac[0] ? mac : TR("ton Mac", "your Mac"));
+    ui_text_fit(font, 40, 94, 880, 0.7f, UI_MUTED, line);
+
+    int busy = mac_remote_busy();
+    mac_remote_get_status(line, sizeof(line));
+    if (busy) ui_spinner(48, 113, UI_WARN);
+    ui_text_fit(font, busy ? 92 : 40, 118, 830, 0.64f, busy ? UI_WARN : UI_MUTED, line);
+
+    if (n <= 0) {
+        ui_round_rect(40, 134, 880, 254, 18, ui_alpha(UI_CARD, 140));
+        ui_text_centered(font, 40, 880, 252, 0.8f, UI_MUTED,
+                         busy ? TR("Le Mac cherche les écrans AirPlay...", "The Mac is looking for AirPlay screens...")
+                              : n == 0 ? TR("Aucun écran AirPlay trouvé", "No AirPlay screen found")
+                                       : TR("Touche « Actualiser »", "Touch \"Refresh\""));
+        if (!busy && n == 0)
+            ui_text_centered(font, 40, 880, 284, 0.64f, UI_DIM,
+                             TR("Allume l'écran et mets-le sur le même réseau que le Mac",
+                                "Turn the screen on and put it on the same network as the Mac"));
+    } else {
+        for (int i = 0; i < n && i < SCR_ENTRIES; i++) {
+            int x = SCR_X(i), y = SCR_Y(i);
+            int self = is_this_vita(list[i].name), on = list[i].on;
+            const char *sub = self ? (on ? TR("Cette Vita  ·  recopie en cours", "This Vita  ·  mirroring")
+                                         : TR("Cette Vita  ·  toucher pour revenir ici", "This Vita  ·  touch to come back here"))
+                                   : (on ? TR("Recopie en cours", "Mirroring")
+                                         : TR("Toucher pour y passer la recopie", "Touch to move the mirroring there"));
+            ui_round_rect(x, y, SCR_W, SCR_H, 14, on ? UI_ACCENT : UI_TILE);
+            draw_screen_glyph(x + 22, y + 15, on ? UI_TEXT : UI_MUTED, on ? UI_ACCENT : UI_TILE, 0);
+            ui_text_fit(font, x + 80, y + 27, SCR_W - 110, 0.78f, UI_TEXT, list[i].name);
+            ui_text_fit(font, x + 80, y + 51, SCR_W - 110, 0.58f, on ? RGBA8(224, 231, 255, 255) : UI_MUTED, sub);
+            if (on) vita2d_draw_fill_circle(x + SCR_W - 20, y + SCR_H / 2, 6, UI_OK);
+        }
+    }
+
+    draw_button(font, &airplay_buttons[APB_REFRESH], TR("Actualiser", "Refresh"), UI_TILE);
+    draw_button(font, &airplay_buttons[APB_BACK], TR("Retour", "Back"), UI_TILE);
     draw_exit_bar(font, exit_hold);
 }
 
@@ -1170,7 +1235,7 @@ int main(void)
     unsigned int frame_no = 0;
     int auto_mirror_done = !cfg.auto_mirror;
     int apps_page = 0, app_mode = APP_MODE_OPEN, list_open = 0;
-    int screen_page = 0;
+    int screen_page = 0, airplay_page = 0;
     mac_app_t apps[MAC_REMOTE_MAX_APPS];
     int app_count = 0;
     int ml_page = 0, ml_internet = 0, was_streaming = 0;
@@ -1279,7 +1344,22 @@ int main(void)
         } else {
             int x = front.report[0].x / 2;
             int y = front.report[0].y / 2;
-            if (screen_page) {
+            if (airplay_page) {
+                if (!front_latched && !mac_remote_busy()) {
+                    mac_airplay_t list[MAC_REMOTE_MAX_AIRPLAY];
+                    int n = mac_remote_get_airplays(list, MAC_REMOTE_MAX_AIRPLAY);
+                    for (int i = 0; i < n && i < SCR_ENTRIES; i++) {
+                        button_t b = { SCR_X(i), SCR_Y(i), SCR_W, SCR_H, NULL };
+                        if (point_in(&b, x, y) && !list[i].on) mac_remote_request_airplay(list[i].name);
+                    }
+                    if (point_in(&airplay_buttons[APB_REFRESH], x, y)) mac_remote_request_airplays();
+                }
+                if (!front_latched && point_in(&airplay_buttons[APB_BACK], x, y)) {
+                    airplay_page = 0;
+                    mac_remote_request_screens();
+                }
+                front_latched = 1;
+            } else if (screen_page) {
                 if (!front_latched && !mac_remote_busy()) {
                     mac_screen_t list[MAC_REMOTE_MAX_SCREENS];
                     int n = mac_remote_get_screens(list, MAC_REMOTE_MAX_SCREENS, NULL, 0, NULL, NULL);
@@ -1296,6 +1376,10 @@ int main(void)
                     }
                     if (point_in(&screen_buttons[SCB_REFRESH], x, y)) mac_remote_request_screens();
                     else if (point_in(&screen_buttons[SCB_AUTO], x, y)) mac_remote_request_screen("auto");
+                    else if (point_in(&screen_buttons[SCB_AIRPLAY], x, y)) {
+                        airplay_page = 1;
+                        mac_remote_request_airplays();
+                    }
                 }
                 if (!front_latched && point_in(&screen_buttons[SCB_BACK], x, y)) screen_page = 0;
                 front_latched = 1;
@@ -1409,7 +1493,7 @@ int main(void)
 
         /* look for the Mac agent while nothing is mirrored (every 4 s) */
         frame_no++;
-        if (!mirroring && connections == 0 && !apps_page && !screen_page && !streaming_now && !mac_remote_busy() &&
+        if (!mirroring && connections == 0 && !apps_page && !screen_page && !airplay_page && !streaming_now && !mac_remote_busy() &&
             frame_no % 240 == 1)
             mac_remote_request_discover();
         if (!auto_mirror_done && !mirroring && connections == 0 && !mac_remote_busy() &&
@@ -1430,6 +1514,8 @@ int main(void)
             draw_stream_hud(font, stream_frames, exit_hold);
         } else if (ml_page) {
             draw_moonlight_page(font, ml_internet, exit_hold);
+        } else if (airplay_page) {
+            draw_airplay_page(font, exit_hold);
         } else if (screen_page) {
             draw_screens_page(font, exit_hold);
         } else if (apps_page) {

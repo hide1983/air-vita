@@ -7,7 +7,7 @@
  * Talks to the small "airvita-agent" program running on the Mac
  * (mac-agent/ in this repository) over the local network:
  *   TCP 47800 : text commands (HELLO / LIST / RUNNING / OPEN / QUIT / SHOW / SHOWPID / QUITPID /
- *               ICON / ICONPID / MIRROR / SCREENS / SCREEN / BYE)
+ *               ICON / ICONPID / MIRROR / AIRPLAYS / AIRPLAY / SCREENS / SCREEN / BYE)
  *   UDP 47801 : discovery ("AIRVITA? 1" broadcast -> "AIRVITA! 1 <port> <name>")
  * The Mac address comes from the AirPlay connection, from config.txt
  * (mac_ip=) or from the UDP discovery.
@@ -49,6 +49,18 @@ void mac_remote_request_quit_pid(int pid, const char *name);
 void mac_remote_request_discover(void);
 /* ask the Mac to start (1) / stop (0) AirPlay screen mirroring to this Vita */
 void mac_remote_request_mirror(int on);
+/* other AirPlay screens seen by the Mac (Apple TV, TV...): mirroring can move there */
+#define MAC_REMOTE_MAX_AIRPLAY 8
+typedef struct {
+    int on;            /* the Mac mirrors to it right now */
+    char name[64];
+} mac_airplay_t;
+void mac_remote_request_airplays(void);
+/* mirror to that AirPlay screen instead of this Vita (the Vita's own name: back to the Vita) */
+void mac_remote_request_airplay(const char *name);
+/* last list, -1 before the first answer */
+int mac_remote_get_airplays(mac_airplay_t *out, int max);
+
 /* which Mac screen the Vita shows while mirroring */
 #define MAC_REMOTE_MAX_SCREENS 7
 typedef struct {
