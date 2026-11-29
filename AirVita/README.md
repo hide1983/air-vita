@@ -34,7 +34,7 @@ La partie AirPlay est un portage de la bibliothèque d'UxPlay (`uxplay_lib/`, av
 | **Manette Bluetooth** | firmware **3.60** uniquement (le plugin noyau ne s'active pas sur les autres versions) ; sinon, l'adaptateur Wi-Fi |
 | **Mac** | **macOS 13 Ventura** ou plus récent, Apple Silicon ou Intel, sur le **même réseau** que la Vita |
 | **Agent du Mac** | l'accès **Accessibilité** (Réglages Système > Confidentialité et sécurité), donné une fois |
-| **Adaptateur Wi-Fi** (facultatif) | une carte **ESP32-S3 avec USB natif** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…) et un Wi-Fi **2,4 GHz** (box Wi-Fi 7 : désactiver le 802.11be) |
+| **Adaptateur Wi-Fi** (facultatif) | une carte **ESP32-S3 avec USB natif** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, par exemple [cette ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) et un Wi-Fi **2,4 GHz** (box Wi-Fi 7 : désactiver le 802.11be) |
 | **Jeu à distance** (facultatif, expérimental) | [Sunshine](https://github.com/LizardByte/Sunshine) sur le Mac ; hors de la maison, une box qui redirige les ports (ou UPnP) |
 | **Compiler soi-même** | [VitaSDK](https://vitasdk.org), outils de développement d'Apple, cmake, environ 2 Go libres (programme de l'ESP32 compris) : `make_release.sh` installe ce qui manque |
 

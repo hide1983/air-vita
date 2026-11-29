@@ -36,7 +36,7 @@ Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) and a
 | **Bluetooth controller** | firmware **3.60** only (the kernel plugin does not start on other versions); otherwise, the Wi-Fi adapter |
 | **Mac** | **macOS 13 Ventura** or later, Apple Silicon or Intel, on the **same network** as the Vita |
 | **Mac agent** | the **Accessibility** permission (System Settings > Privacy & Security), given once |
-| **Wi-Fi adapter** (optional) | an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…) and a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off) |
+| **Wi-Fi adapter** (optional) | an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, for example [this ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) and a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off) |
 | **Remote play** (optional, experimental) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
 | **Building it yourself** | [VitaSDK](https://vitasdk.org), Apple developer tools, cmake, about 2 GB free (ESP32 firmware included): `make_release.sh` installs what is missing |
 

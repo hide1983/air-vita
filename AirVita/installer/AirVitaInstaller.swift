@@ -2172,6 +2172,8 @@ struct PadPage: View {
         LT("Adaptateur manette Wi-Fi (facultatif)", "Wi-Fi controller adapter (optional)").font(.largeTitle.bold())
         LT("Une petite carte **ESP32-S3** branchée au Mac, que le Mac prend pour une manette PS4 filaire ; la Vita lui envoie ses touches par le Wi-Fi. L'assistant écrit le programme et ton Wi-Fi dans la carte : rien d'autre à installer.", "A small **ESP32-S3** board plugged into the Mac, which the Mac sees as a wired PS4 controller; the Vita sends it its buttons over Wi-Fi. The installer writes the firmware and your Wi-Fi into the board: nothing else to install.")
             .fixedSize(horizontal: false, vertical: true)
+        Link(L("Carte testée : ESP32-S3 Mini (où l'acheter)", "Tested board: ESP32-S3 Mini (where to buy it)"),
+             destination: URL(string: "https://amzn.eu/d/0eFrbOGb")!)
 
         if !model.padFirmwareAvailable {
             Label(L("Cette version de l'assistant ne contient pas le programme de l'adaptateur. Recompile-la avec make_release.sh (elle télécharge arduino-cli au besoin).", "This version of the installer does not contain the adapter firmware. Rebuild it with make_release.sh (it downloads arduino-cli if needed)."),

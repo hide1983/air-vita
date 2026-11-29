@@ -16,6 +16,8 @@ The ESP32-S3 joins your router like any other device: the Vita keeps the Mac's A
 
 An **ESP32-S3** board with native USB: ESP32-S3-DevKitC-1, Waveshare ESP32-S3-Zero, Seeed XIAO ESP32S3, etc. (not a "classic" ESP32, nor a C3/C6).
 
+Tested board: **ESP32-S3 Mini** (a single USB-C port, RGB LED on GPIO 21), [available here](https://amzn.eu/d/0eFrbOGb).
+
 The DevKitC-1 has two USB-C ports:
 - **UART**: to upload the firmware and see its messages;
 - **USB**: the "controller" port, to plug into the Mac.

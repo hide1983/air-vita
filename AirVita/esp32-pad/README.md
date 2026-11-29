@@ -16,6 +16,8 @@ L'ESP32-S3 se connecte à ta box comme n'importe quel appareil : la Vita garde l
 
 Une carte **ESP32-S3** avec USB natif : ESP32-S3-DevKitC-1, Waveshare ESP32-S3-Zero, Seeed XIAO ESP32S3, etc. (pas un ESP32 « classique », ni un C3/C6).
 
+Carte testée : **ESP32-S3 Mini** (une seule prise USB-C, DEL RGB sur GPIO 21), [disponible ici](https://amzn.eu/d/0eFrbOGb).
+
 Sur la DevKitC-1, il y a deux prises USB-C :
 - **UART** : pour téléverser le programme et voir ses messages ;
 - **USB** : la prise « manette », à brancher au Mac.
