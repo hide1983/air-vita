@@ -4,10 +4,13 @@
 # Copies the Vita's screenshots (PS + START) into docs/screenshots/vita/,
 # through VitaShell's FTP server (open VitaShell and press SELECT).
 #
-#   bash fetch_vita_screenshots.sh 192.168.1.73
+#   bash fetch_vita_screenshots.sh 192.168.1.73 [folder on the Vita]
+# Folder: ux0:/picture/SCREENSHOT/ (or ux0:/pictures/SCREENSHOT/), with one
+# subfolder per application.
 set -uo pipefail
-ip="${1:?usage: $0 <Vita IP address shown by VitaShell>}"
-port="${2:-1337}"
+ip="${1:?usage: $0 <Vita IP address shown by VitaShell> [folder, e.g. ux0:/picture/SCREENSHOT/]}"
+folder="${2:-}"
+port="${FTP_PORT:-1337}"
 out="$(cd "$(dirname "$0")" && pwd)/screenshots/vita"
 mkdir -p "$out"
 
@@ -24,11 +27,16 @@ if ! root=$(list_dir "" 2>&1); then
 fi
 
 base=""
-for b in "ux0:/picture/SCREENSHOT/" "ux0:/picture/"; do
+if [ -n "$folder" ]; then
+    case "$folder" in */) ;; *) folder="$folder/" ;; esac
+    case "$folder" in ux0:/*) ;; ux0:*) folder="ux0:/${folder#ux0:}" ;; esac
+fi
+for b in $folder "ux0:/picture/SCREENSHOT/" "ux0:/pictures/SCREENSHOT/" "ux0:/picture/" "ux0:/pictures/"; do
     if list_dir "$b" >/dev/null 2>&1; then base="$b"; break; fi
 done
 if [ -z "$base" ]; then
-    echo "No ux0:picture folder on the Vita: take screenshots first (PS + START)."
+    echo "No screenshot folder found (ux0:/picture/SCREENSHOT/, ux0:/pictures/SCREENSHOT/)."
+    echo "Give it as second argument, e.g.: $0 $ip ux0:/picture/SCREENSHOT/"
     exit 1
 fi
 echo "Looking in $base"
@@ -39,7 +47,7 @@ fetch_folder() {   # fetch_folder <ftp path ending with /> <depth>
     while IFS=$'\t' read -r kind name; do
         [ -n "$name" ] || continue
         if [ "$kind" = d ]; then
-            [ "$depth" -lt 2 ] && fetch_folder "$dir$name/" $((depth + 1))
+            [ "$depth" -lt 3 ] && fetch_folder "$dir$name/" $((depth + 1))
             continue
         fi
         case "$name" in *.jpg|*.JPG|*.jpeg|*.png|*.PNG|*.bmp|*.BMP) ;; *) continue ;; esac
