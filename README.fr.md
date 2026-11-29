@@ -61,17 +61,17 @@ Pas de télémétrie, pas de compte, aucune donnée envoyée ailleurs. Fichiers 
 **Vérifier un téléchargement** — les fichiers des versions sont compilés par [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) à partir du code de la version, avec une attestation de provenance signée et `SHA256SUMS.txt` :
 
 ```sh
-gh attestation verify Installer-AirVita-1.0.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
+gh attestation verify Installer-AirVita-01.01.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
 shasum -a 256 -c SHA256SUMS.txt                                      # fichier intact ?
 ```
 
 Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com). Un plugin noyau ou une appli non signée par Apple peut déclencher une fausse alerte chez un ou deux antivirus.
 
-| Fichier v1.0 | VirusTotal |
+| Fichier v1.01 | VirusTotal |
 |---|---|
-| `Installer-AirVita-01.00.zip` | [rapport](https://www.virustotal.com/gui/file/a2a27731b0c5c42578e6e00db115ab26314f2f5ebc39253a11962f614c2229ec) |
-| `AirVita.vpk` | [rapport](https://www.virustotal.com/gui/file/2a96d6f09b91f7609654b90c6b2bc717243ec26c728e3cec2c5628bb6702b51e) |
-| `vita_ns_controller.skprx` | [rapport](https://www.virustotal.com/gui/file/8e3cf47451d186e504613d28c825a4152739696f68aeaf796a761ef71e3d70a6) |
+| `Installer-AirVita-01.01.zip` | [rapport](https://www.virustotal.com/gui/file/0919a2d566243b587e5aacc4bc7af0d736deac4c1f8ab7cccbd42044918df565) |
+| `AirVita.vpk` | [rapport](https://www.virustotal.com/gui/file/7d46f5d72f2fc107f5e0ea1e5b9df58807a728ad92e4eff33a88eeda2fd120ec) |
+| `vita_ns_controller.skprx` | [rapport](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [rapport](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
 
 ## Contenu du dépôt
