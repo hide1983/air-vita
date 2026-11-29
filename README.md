@@ -58,7 +58,7 @@ No telemetry, no account, no data sent anywhere else. Files on the Mac: `~/Libra
 
 **Code scanning** — GitHub CodeQL scans the source; results are public in the [Security tab](https://github.com/hide1983/air-vita/security/code-scanning).
 
-**Checking a download** — release files are built by [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) from the tagged source, with a signed build provenance attestation and `SHA256SUMS.txt`:
+**Checking a download** — release files are built by [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) from the release's source, with a signed build provenance attestation and `SHA256SUMS.txt`:
 
 ```sh
 gh attestation verify Installer-AirVita-1.0.zip -R hide1983/air-vita   # built from this repository?

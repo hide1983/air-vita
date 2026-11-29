@@ -3,14 +3,15 @@
 # can check that a downloaded file comes from this exact source:
 #   gh attestation verify <file> -R hide1983/air-vita
 #
-# Runs by hand (Actions tab > Release build > Run workflow) or when a tag v* is
-# pushed; a tag also creates the GitHub release with the files.
+# Runs by hand (Actions tab > Release build > Run workflow: files in the run's
+# artifacts), or when a release is published on GitHub (Releases > Draft a new
+# release, new tag v1.0...): the files are then attached to that release.
 name: Release build
 
 on:
   workflow_dispatch:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: write        # create the release
@@ -56,11 +57,15 @@ jobs:
           name: airvita-${{ github.ref_name }}
           path: release/
 
-      - name: Create the GitHub release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Attach the files to the release
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" release/* \
-            --title "AirVita ${GITHUB_REF_NAME}" \
-            --notes "Built by GitHub Actions from commit ${GITHUB_SHA}. Check a file: \`gh attestation verify <file> -R ${GITHUB_REPOSITORY}\`, or compare it with SHA256SUMS.txt."
+          gh release upload "$TAG" release/* --clobber -R "$GITHUB_REPOSITORY"
+          body="$(gh release view "$TAG" --json body -q .body -R "$GITHUB_REPOSITORY")"
+          case "$body" in *"gh attestation verify"*) exit 0 ;; esac
+          printf '%s\n\n---\n**Verify the files**: built by GitHub Actions from commit `%s` ([run](%s/%s/actions/runs/%s)).\n\n```sh\ngh attestation verify <file> -R %s\nshasum -a 256 -c SHA256SUMS.txt\n```\n' \
+            "$body" "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_REPOSITORY" > notes.md
+          gh release edit "$TAG" --notes-file notes.md -R "$GITHUB_REPOSITORY"
