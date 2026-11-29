@@ -3,3 +3,7 @@ commit b618ef257573b49d779ed8bf47ff1f46deca7154, with its submodules enet
 (98dbb897ac4a7208038e0782cddedf89dcf0723a) and nanors (a9b1636f9c98dbfdd0daeaf6982ccd24d1c30f29).
 Unchanged (tests, docs and project files of the submodules left out). Used by AirVita's
 built-in Moonlight client (src/moonlight.c).
+
+Changes after the CodeQL scan (November 2026):
+- src/ConnectionTester.c: LiStringifyPortFlags() stops before snprintf() can write past the buffer.
+- nanors/rs16_afft.c: buffer sizes computed in size_t.

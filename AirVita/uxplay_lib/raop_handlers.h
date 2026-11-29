@@ -822,7 +822,7 @@ raop_handler_setup(raop_conn_t *conn,
         char* ekey = NULL;
         uint64_t ekey_len = 0;
         plist_get_data_val(req_ekey_node, &ekey, &ekey_len);
-        logger_log(raop->logger, LOGGER_DEBUG, "ekey_len = %llu", 16);
+        logger_log(raop->logger, LOGGER_DEBUG, "ekey_len = %llu", (unsigned long long) ekey_len);
         // ekey is 72 bytes, aeskey is 16 bytes
         if (logger_debug) {
             char *str = utils_data_to_string((unsigned char *) ekey, ekey_len, EKEY_SIZE);
@@ -839,7 +839,8 @@ raop_handler_setup(raop_conn_t *conn,
         free(eiv);	
         free(ekey);
         if (ret < 0) {
-            logger_log(raop->logger, LOGGER_ERR, "SETUP 1: invalid EIV and/or EKEY: sizes (&d,%d) != (16,72)", eiv, ekey);
+            logger_log(raop->logger, LOGGER_ERR, "SETUP 1: invalid EIV and/or EKEY: sizes (%llu,%llu) != (16,72)",
+                       (unsigned long long) eiv_len, (unsigned long long) ekey_len);
             http_response_init(response, "RTSP/1.0", 400, "Bad Request");
             return;
         }
@@ -1152,7 +1153,7 @@ raop_handler_get_parameter(raop_conn_t *conn,
             if ((datalen - (next - data) >= 2) && !strncmp(next, "\r\n", 2)) {
                 if ((next - current) > 0) {
                     logger_log(raop->logger, LOGGER_WARNING,
-                               "Found an unknown parameter: %.*s", (next - current), current);
+                               "Found an unknown parameter: %.*s", (int) (next - current), current);
                 }
                 current = next + 2;
             } else {

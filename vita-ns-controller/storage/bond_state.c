@@ -13,6 +13,14 @@ typedef struct {
 	volatile int valid;
 } LinkKeySnapshot;
 
+/* clears a link key copy; a plain memset before return may be optimized away */
+static void wipe_key(void *p, unsigned int len)
+{
+	volatile uint8_t *v = (volatile uint8_t *) p;
+	while (len--)
+		*v++ = 0;
+}
+
 static volatile unsigned int peer_sequence;
 static uint32_t peer_low;
 static uint16_t peer_high;
@@ -126,10 +134,10 @@ static int read_key_snapshot(const LinkKeySnapshot *snapshot,
 			*key_type = read_type;
 			if (generation)
 				*generation = before;
-			memset(read_key, 0, sizeof(read_key));
+			wipe_key(read_key, sizeof(read_key));
 			return 1;
 		}
-		memset(read_key, 0, sizeof(read_key));
+		wipe_key(read_key, sizeof(read_key));
 	}
 	return 0;
 }

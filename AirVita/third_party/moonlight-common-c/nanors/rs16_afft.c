@@ -258,7 +258,7 @@ int reed_solomon16_afft_encode(reed_solomon16_afft *rs, uint16_t **shards, int n
 
     uint16_t *chunk_buf = ws->chunk_buf;
     uint8_t *needed_buf = ws->needed_buf;
-    memset(needed_buf, 0, log_N * (1 << (log_N - 1)) * sizeof(uint8_t));
+    memset(needed_buf, 0, (size_t) log_N * ((size_t) 1 << (log_N - 1)) * sizeof(uint8_t));
 
     uint8_t *needed[16];
     int offset = 0;
@@ -433,7 +433,7 @@ int reed_solomon16_afft_decode(reed_solomon16_afft *rs, uint16_t **shards, uint8
     }
 
     uint8_t *needed_buf = ws->needed_buf;
-    memset(needed_buf, 0, log_N * (1 << (log_N - 1)) * sizeof(uint8_t));
+    memset(needed_buf, 0, (size_t) log_N * ((size_t) 1 << (log_N - 1)) * sizeof(uint8_t));
 
     uint8_t *needed[16];
     int offset = 0;

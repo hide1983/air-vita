@@ -92,15 +92,16 @@ void LiStringifyPortFlags(unsigned int portFlags, const char* separator, char* o
     for (int i = 0; i < PORT_FLAGS_MAX_COUNT; i++) {
         if (portFlags & (1U << i)) {
             const char* protoStr = LiGetProtocolFromPortFlagIndex(i) == IPPROTO_UDP ? "UDP" : "TCP";
-            offset += snprintf(&outputBuffer[offset], outputBufferLength - offset, "%s%s %u",
-                               offset != 0 ? separator : "",
-                               protoStr,
-                               LiGetPortFromPortFlagIndex(i));
-            if (outputBufferLength - offset <= 0) {
-                // snprintf() will return the desired length if the buffer is too small,
-                // so it is possible for this calculation to be negative.
+            int room = outputBufferLength - offset;
+            int written = snprintf(&outputBuffer[offset], room, "%s%s %u",
+                                   offset != 0 ? separator : "",
+                                   protoStr,
+                                   LiGetPortFromPortFlagIndex(i));
+            // snprintf() returns the length it wanted: stop once the buffer is full
+            if (written < 0 || written >= room) {
                 break;
             }
+            offset += written;
         }
     }
 }
