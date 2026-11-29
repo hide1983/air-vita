@@ -11,6 +11,8 @@
 #   PAD_FIRMWARE=ON|OFF   programme de l'adaptateur ESP32-S3 (arduino-cli,
 #                         téléchargé au besoin, ~1 Go la première fois)      [ON]
 #   AIRVITA_LANG=fr|en    langue des messages / language of the messages      [macOS]
+#   DEPS=ON|OFF           étape 0 : vérifier et installer ce qui manque (VitaSDK,
+#                         paquets vdpm, cmake, outils d'Apple)                [ON]
 #
 # Builds everything (AirVita, controller plugins, Mac agent, installer) and makes
 # "Installer AirVita.app" + a .zip to share. Same options as above.
@@ -37,10 +39,135 @@ MAKE=/usr/bin/make
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\n\033[31m%s%s\033[0m\n' "$(t 'Erreur : ' 'Error: ')" "$*"; exit 1; }
 
-[ -d "$VITASDK" ] || fail "$(t "VitaSDK introuvable dans $VITASDK" "VitaSDK not found in $VITASDK")"
-command -v cmake >/dev/null || fail "$(t "cmake introuvable" "cmake not found")"
-/usr/bin/xcrun --find clang >/dev/null 2>&1 || fail "$(t "outils de développement d'Apple absents : xcode-select --install" "Apple developer tools missing: xcode-select --install")"
-/usr/bin/xcrun --find swiftc >/dev/null 2>&1 || fail "$(t "swiftc absent : xcode-select --install" "swiftc missing: xcode-select --install")"
+VITASDK_URL="https://vitasdk.org"
+interactive() { [ -t 0 ] && [ -t 1 ]; }
+ask_yes() {   # ask_yes "question" : yes by default, no when nobody can answer
+    interactive || return 1
+    local a
+    printf '%s %s ' "$1" "$(t "[O/n]" "[Y/n]")"
+    read -r a || return 1
+    case "$a" in [nN]*) return 1;; *) return 0;; esac
+}
+
+# ---- 0/7: everything the build needs, installed when possible ----
+apple_tools() {
+    /usr/bin/xcrun --find clang >/dev/null 2>&1 && /usr/bin/xcrun --find swiftc >/dev/null 2>&1 && return 0
+    if [ "${DEPS:-ON}" != OFF ]; then
+        t "Installation des outils de développement d'Apple (fenêtre de macOS)..." \
+          "Installing Apple's developer tools (macOS window)..."; echo
+        xcode-select --install >/dev/null 2>&1 || true
+    fi
+    fail "$(t "outils de développement d'Apple absents : termine l'installation (xcode-select --install), puis relance ce script" \
+              "Apple developer tools missing: finish installing them (xcode-select --install), then run this script again")"
+}
+
+need_cmake() {
+    command -v cmake >/dev/null && return 0
+    if [ "${DEPS:-ON}" != OFF ] && command -v brew >/dev/null; then
+        t "Installation de cmake avec Homebrew..." "Installing cmake with Homebrew..."; echo
+        brew install cmake && command -v cmake >/dev/null && return 0
+    fi
+    fail "$(t "cmake introuvable. Installe-le avec Homebrew (https://brew.sh puis : brew install cmake) ou depuis https://cmake.org/download/" \
+              "cmake not found. Install it with Homebrew (https://brew.sh then: brew install cmake) or from https://cmake.org/download/")"
+}
+
+install_vitasdk() {
+    [ -x "$VITASDK/bin/arm-vita-eabi-gcc" ] && return 0
+    local why
+    why="$(t "VitaSDK introuvable dans $VITASDK." "VitaSDK not found in $VITASDK.")"
+    if [ "${DEPS:-ON}" = OFF ] || [ -e "$VITASDK" ] ||
+       ! ask_yes "$why $(t "L'installer maintenant (quelques centaines de Mo) ?" "Install it now (a few hundred MB)?")"; then
+        fail "$why $(t "Installe-le en suivant $VITASDK_URL, puis relance ce script." \
+                       "Install it by following $VITASDK_URL, then run this script again.")"
+    fi
+    local tools="$HERE/.tools" parent
+    mkdir -p "$tools"
+    rm -rf "$tools/vdpm"
+    git clone --depth 1 https://github.com/vitasdk/vdpm "$tools/vdpm" ||
+        fail "$(t "téléchargement de vdpm impossible. Installe VitaSDK en suivant $VITASDK_URL" \
+                  "cannot download vdpm. Install VitaSDK by following $VITASDK_URL")"
+    parent="$(dirname "$VITASDK")"
+    [ -w "$parent" ] || { t "$parent est protégé : le script de VitaSDK va demander ton mot de passe (sudo)." \
+                             "$parent is protected: the VitaSDK script will ask for your password (sudo)."; echo; }
+    (cd "$tools/vdpm" && ./bootstrap-vitasdk.sh --install-dir "$VITASDK") &&
+        [ -x "$VITASDK/bin/arm-vita-eabi-gcc" ] ||
+        fail "$(t "l'installation de VitaSDK a échoué. Suis les instructions de $VITASDK_URL, puis relance ce script." \
+                  "VitaSDK installation failed. Follow the instructions at $VITASDK_URL, then run this script again.")"
+    t "VitaSDK installé. Pour tes prochains terminaux, ajoute à ~/.zshrc :" \
+      "VitaSDK installed. For your next terminals, add to ~/.zshrc:"; echo
+    echo "  export VITASDK=$VITASDK"
+    echo "  export PATH=\"\$VITASDK/bin:\$PATH\""
+}
+
+# vdpm packages: "<package> <file that proves it is installed>"
+VITA_PACKAGES="
+zlib arm-vita-eabi/lib/libz.a
+libpng arm-vita-eabi/lib/libpng.a
+libvita2d arm-vita-eabi/include/vita2d.h
+openssl-1.1.1 arm-vita-eabi/lib/libssl.a
+curl arm-vita-eabi/include/curl/curl.h
+expat arm-vita-eabi/lib/libexpat.a
+lame arm-vita-eabi/lib/libmp3lame.a
+mpg123 arm-vita-eabi/lib/libmpg123.a
+ffmpeg arm-vita-eabi/lib/libavcodec.a
+"
+
+openssl_too_old() {   # OpenSSL 1.0.2 (old "openssl" package): curl and AirVita need 1.1.1
+    local h="$VITASDK/arm-vita-eabi/include/openssl/opensslv.h" v
+    [ -f "$h" ] || return 1
+    v=$(sed -n 's/^#[ ]*define OPENSSL_VERSION_NUMBER[ ]*0x\([0-9a-fA-F]*\).*/\1/p' "$h" | head -n1)
+    [ -n "$v" ] && [ $((16#${v:0:7})) -lt $((16#1010100)) ]
+}
+
+vita_packages() {
+    local missing="" pkg file
+    while read -r pkg file; do
+        [ -n "$pkg" ] || continue
+        [ -e "$VITASDK/$file" ] || missing="$missing $pkg"
+    done <<EOF_PKG
+$VITA_PACKAGES
+EOF_PKG
+    if openssl_too_old; then
+        case "$missing" in *openssl-1.1.1*) ;; *) missing="$missing openssl-1.1.1";; esac
+    fi
+    if [ -z "$missing" ]; then
+        t "Paquets VitaSDK : tout est là" "VitaSDK packages: all present"; echo
+        return 0
+    fi
+    t "Paquets VitaSDK manquants :" "Missing VitaSDK packages:"; echo "$missing"
+    [ "${DEPS:-ON}" != OFF ] ||
+        fail "$(t "installe-les avec : vdpm install$missing" "install them with: vdpm install$missing")"
+    if [ -x "$VITASDK/libexec/vdpm/pacman" ]; then
+        # package client (pacman): openssl-1.1.1 may replace the old "openssl" (--ask=4 says yes to that)
+        vdpm pacman -- --sync --needed --noconfirm --ask=4 $missing ||
+            fail "$(t "vdpm n'a pas pu installer :$missing (voir les messages au-dessus, ou $VITASDK_URL)" \
+                      "vdpm could not install:$missing (see the messages above, or $VITASDK_URL)")"
+    else
+        # older VitaSDK (archive vdpm): never install its "openssl" package (1.0.2): curl brings 1.1.1
+        local old_names
+        old_names=$(echo "$missing" | sed 's/openssl-1.1.1//; s/libvita2d/vita2d/')
+        for pkg in $old_names; do
+            vdpm "$pkg" </dev/null ||
+                fail "$(t "vdpm n'a pas pu installer $pkg (VitaSDK ancien : mets-le à jour en suivant $VITASDK_URL)" \
+                          "vdpm could not install $pkg (old VitaSDK: update it by following $VITASDK_URL)")"
+        done
+    fi
+    for pkg in $missing; do
+        file=$(echo "$VITA_PACKAGES" | awk -v p="$pkg" '$1 == p { print $2 }')
+        [ -z "$file" ] || [ -e "$VITASDK/$file" ] ||
+            fail "$(t "$pkg toujours absent après vdpm ($file)" "$pkg still missing after vdpm ($file)")"
+    done
+    if openssl_too_old; then
+        fail "$(t "OpenSSL 1.0.2 est encore installé : lance « vdpm install openssl-1.1.1 » (et accepte de remplacer openssl)" \
+                  "OpenSSL 1.0.2 is still installed: run \"vdpm install openssl-1.1.1\" (and accept replacing openssl)")"
+    fi
+}
+
+step "0/7 $(t "Dépendances" "Dependencies")$([ "${DEPS:-ON}" = OFF ] && t " (vérification seulement, DEPS=OFF)" " (check only, DEPS=OFF)")"
+apple_tools
+need_cmake
+install_vitasdk
+vita_packages
 
 rm -rf "$WORK" "$APP"
 mkdir -p "$WORK" "$OUT"

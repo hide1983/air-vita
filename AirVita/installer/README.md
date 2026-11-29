@@ -18,7 +18,14 @@ L'utilisateur n'a besoin ni de VitaSDK, ni du Terminal, ni d'un client FTP : tou
 
 ## Fabriquer l'application (toi, une fois par version)
 
-Il faut VitaSDK et les outils de développement d'Apple (`xcode-select --install`), comme pour compiler AirVita.
+Le script commence par une étape **0/7 Dépendances** qui vérifie et installe ce qui manque :
+
+- les outils de développement d'Apple (il lance `xcode-select --install`, puis demande de relancer le script une fois l'installation finie) ;
+- `cmake`, avec Homebrew s'il est présent (sinon : liens vers https://brew.sh et https://cmake.org/download/) ;
+- **VitaSDK** dans `$VITASDK` (`/usr/local/vitasdk` par défaut) : le script propose de l'installer avec le `bootstrap-vitasdk.sh` officiel de vdpm (il peut demander ton mot de passe). S'il ne peut pas le faire (refus, dossier déjà présent mais incomplet, échec du téléchargement), il s'arrête et renvoie vers https://vitasdk.org ;
+- les paquets VitaSDK : zlib, libpng, libvita2d, openssl-1.1.1, curl, expat, lame, mpg123, ffmpeg, installés avec `vdpm` s'ils manquent. Une ancienne OpenSSL 1.0.2 est remplacée par la 1.1.1.
+
+`DEPS=OFF bash make_release.sh` vérifie seulement, sans rien installer.
 
 ```sh
 cd ~/airplayvita/AirVita/installer

@@ -32,11 +32,11 @@ The easiest way: the **AirVita Installer** (see [installer/README.en.md](install
 
 ### Building (on the Mac)
 
-VitaSDK and these packages are needed:
+[VitaSDK](https://vitasdk.org) and these packages are needed (`make_release.sh` installs them by itself when missing, and even offers to install VitaSDK):
 
 ```sh
-vdpm vita2d zlib curl expat   # curl brings openssl 1.1.1: do NOT install the "openssl" package (1.0.2, conflicts)
-vdpm lame mpg123 ffmpeg       # sound and Moonlight client
+vdpm install zlib libpng libvita2d openssl-1.1.1 curl expat   # not the "openssl" package (1.0.2, conflicts)
+vdpm install lame mpg123 ffmpeg                               # sound and Moonlight client
 ```
 
 Everything at once (plugin, AirVita, Moonlight plugin, ESP32-S3 firmware, agent, installer):
