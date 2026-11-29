@@ -1,0 +1,50 @@
+# AirVita Installer (Mac application)
+
+[Français](README.md) · **English**
+
+An installer that does **everything** for the user:
+
+- finds the PS Vita on the Wi-Fi (VitaShell's FTP server);
+- sends and **installs AirVita** on the Vita (without leaving VitaShell, thanks to its "PROM" FTP command);
+- copies the **controller plugin** and adds it to taiHEN's configuration (with a backup `config_avant_airvita.txt`);
+- sends AirVita's **settings** (screen name, sound, Bluetooth or Wi-Fi controller, automatic mirroring, language);
+- installs and starts the **Mac agent**, and opens the right System Settings panel to allow it;
+- programs the **Wi-Fi controller adapter** (ESP32-S3) plugged in over USB: firmware + Wi-Fi, or the Wi-Fi only;
+- prepares **remote play** (Sunshine, Moonlight, router ports).
+
+The user needs neither VitaSDK, nor the Terminal, nor an FTP client: everything is inside the application.
+
+**Language**: **Français | English** picker at the bottom of the left column, usable at any time. The first time, the installer takes the macOS language. The choice is also sent to the Vita (`lang=` in `config.txt`, with the settings) and to the Mac agent (`lang.txt`, for its windows). On the Vita, the **FR | EN** button of the menu changes AirVita's language at any time.
+
+## Making the application (you, once per version)
+
+VitaSDK and Apple's developer tools (`xcode-select --install`) are needed, as for building AirVita.
+
+```sh
+cd ~/airplayvita/AirVita/installer
+bash make_release.sh
+```
+
+The script builds the plugin, AirVita, the Moonlight plugin, the ESP32-S3 adapter firmware (with `arduino-cli`, downloaded into `installer/.tools` if it is not installed, then Arduino's ESP32 support: about 1 GB and a few minutes the first time), the agent (Intel + Apple Silicon) and the installer, then makes:
+
+- `dist/Installer AirVita.app`
+- `dist/Installer-AirVita-<version>.zip` ← the file to share
+
+The script's messages follow the macOS language (`AIRVITA_LANG=fr` or `AIRVITA_LANG=en` to force it).
+
+Options: `DS4=OFF bash make_release.sh` for a "Pro Controller" plugin instead of a "PS4 controller", `KERNEL_INPUT=OFF` to turn the controller off outside AirVita, `PAD_FIRMWARE=OFF` to skip the adapter firmware (the "Wi-Fi controller" step then says so).
+
+## Use (anyone)
+
+1. Unzip the .zip, drag **Installer AirVita** into Applications, open it.
+2. Follow the steps: Vita (VitaShell, SELECT button, then "Install on the Vita"), Mac ("Install the agent", then allow it), Settings, Wi-Fi controller (if you have the adapter), Remote.
+3. Restart the Vita and start AirVita.
+
+### First launch: macOS warning
+
+The application is not signed by a developer registered with Apple, so macOS blocks the first opening of a downloaded application:
+
+- **macOS 15 and later**: open the application once (warning message), then System Settings > Privacy & Security > at the bottom, **Open Anyway**.
+- **macOS 13–14**: right-click (or ctrl-click) the application > **Open** > Open.
+
+Removing this warning would need signing and "notarizing" the application with an Apple Developer account ($99 a year).

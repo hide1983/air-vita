@@ -98,7 +98,7 @@ static void describe_checkboxes(AXUIElementRef app)
     ax_pred_t logger = ^BOOL(AXUIElementRef el) {
         NSString *role = str_attr(el, kAXRoleAttribute);
         if ([role isEqualToString:@"AXCheckBox"]) {
-            printf("# case à cocher : id=\"%s\" description=\"%s\" titre=\"%s\" valeur=%d\n",
+            printf("# checkbox: id=\"%s\" description=\"%s\" title=\"%s\" value=%d\n",
                    (str_attr(el, AX_ID) ?: @"").UTF8String, (str_attr(el, kAXDescriptionAttribute) ?: @"").UTF8String,
                    (str_attr(el, kAXTitleAttribute) ?: @"").UTF8String, int_attr(el, kAXValueAttribute));
         }
@@ -116,7 +116,7 @@ static BOOL show_details(AXUIElementRef el)
     if (AXUIElementCopyActionNames(el, &names) == kAXErrorSuccess && names) {
         for (CFIndex i = 0; i < CFArrayGetCount(names) && !done; i++) {
             NSString *n = (__bridge NSString *) CFArrayGetValueAtIndex(names, i);
-            printf("# action : %s\n", [n stringByReplacingOccurrencesOfString:@"\n" withString:@" | "].UTF8String);
+            printf("# action: %s\n", [n stringByReplacingOccurrencesOfString:@"\n" withString:@" | "].UTF8String);
             if ([n rangeOfString:@"show details" options:NSCaseInsensitiveSearch].location != NSNotFound) {
                 done = AXUIElementPerformAction(el, (__bridge CFStringRef) n) == kAXErrorSuccess;
             }
@@ -165,7 +165,7 @@ static void confirm_if_asked(AXUIElementRef cc)
             AXUIElementRef app = p.intValue ? AXUIElementCreateApplication(p.intValue) : (AXUIElementRef) CFRetain(cc);
             AXUIElementRef b = find_in_windows(app, is_confirm, 12);
             if (b) {
-                printf("# confirmation : \"%s\"\n", (str_attr(b, kAXTitleAttribute) ?: @"?").UTF8String);
+                printf("# confirmation: \"%s\"\n", (str_attr(b, kAXTitleAttribute) ?: @"?").UTF8String);
                 AXUIElementPerformAction(b, kAXPressAction);
                 CFRelease(b);
                 CFRelease(app);
@@ -184,14 +184,14 @@ int airvita_mirror_main(const char *device, int on)
 
         NSDictionary *opts = @{ (__bridge NSString *) kAXTrustedCheckOptionPrompt: @YES };
         if (!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef) opts)) {
-            printf("ERR autoriser airvita-agent : Réglages Système > Confidentialité et sécurité > Accessibilité\n");
+            printf(TR("ERR autoriser airvita-agent : Réglages Système > Confidentialité et sécurité > Accessibilité\n", "ERR allow airvita-agent: System Settings > Privacy & Security > Accessibility\n"));
             return 2;
         }
 
         NSString *dev = [NSString stringWithUTF8String:device ? device : "PS Vita"];
         NSArray *ccs = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.controlcenter"];
         if (!ccs.count) {
-            printf("ERR Centre de contrôle introuvable\n");
+            printf(TR("ERR Centre de contrôle introuvable\n", "ERR Control Center not found\n"));
             return 3;
         }
         AXUIElementRef cc = AXUIElementCreateApplication(((NSRunningApplication *) ccs.firstObject).processIdentifier);
@@ -220,7 +220,7 @@ int airvita_mirror_main(const char *device, int on)
         AXUIElementRef checkbox = NULL;
         AXUIElementRef extra = find_el(cc, is_mirror_extra, 4);
         if (extra) {
-            printf("# élément « Recopie de l'écran » de la barre des menus : %s\n", (str_attr(extra, AX_ID) ?: @"").UTF8String);
+            printf("# Screen Mirroring menu bar item: %s\n", (str_attr(extra, AX_ID) ?: @"").UTF8String);
             AXUIElementPerformAction(extra, kAXPressAction);
             CFRelease(extra);
             checkbox = wait_in_windows(cc, is_device, 12, 2500);
@@ -231,7 +231,7 @@ int airvita_mirror_main(const char *device, int on)
         if (!checkbox) {
             extra = find_el(cc, is_cc_extra, 4);
             if (!extra) {
-                printf("ERR icône du Centre de contrôle introuvable dans la barre des menus\n");
+                printf(TR("ERR icône du Centre de contrôle introuvable dans la barre des menus\n", "ERR Control Center icon not found in the menu bar\n"));
                 CFRelease(cc);
                 return 4;
             }
@@ -243,7 +243,7 @@ int airvita_mirror_main(const char *device, int on)
             };
             AXUIElementRef module = wait_in_windows(cc, is_module, 8, 2500);
             if (!module) {
-                printf("ERR module « Recopie de l'écran » introuvable dans le Centre de contrôle\n");
+                printf(TR("ERR module « Recopie de l'écran » introuvable dans le Centre de contrôle\n", "ERR Screen Mirroring module not found in Control Center\n"));
                 press_escape();
                 CFRelease(cc);
                 return 5;
@@ -254,16 +254,16 @@ int airvita_mirror_main(const char *device, int on)
         }
 
         if (!checkbox) {
-            printf("# « %s » absent de la liste. Éléments vus :\n", dev.UTF8String);
+            printf("# \"%s\" not in the list. Items seen:\n", dev.UTF8String);
             describe_checkboxes(cc);
             press_escape();
             CFRelease(cc);
-            printf("ERR « %s » introuvable dans Recopie de l'écran (AirVita est-il lancé ?)\n", dev.UTF8String);
+            printf(TR("ERR « %s » introuvable dans Recopie de l'écran (AirVita est-il lancé ?)\n", "ERR \"%s\" not found in Screen Mirroring (is AirVita running?)\n"), dev.UTF8String);
             return 6;
         }
 
         int value = int_attr(checkbox, kAXValueAttribute);
-        printf("# « %s » trouvé, état actuel %d\n", dev.UTF8String, value);
+        printf("# \"%s\" found, current state %d\n", dev.UTF8String, value);
         if (value != (on ? 1 : 0)) {
             AXUIElementPerformAction(checkbox, kAXPressAction);
             if (on) confirm_if_asked(cc);
@@ -273,8 +273,8 @@ int airvita_mirror_main(const char *device, int on)
         press_escape();
         CFRelease(cc);
 
-        if (value == (on ? 1 : 0)) printf("OK recopie déjà %s\n", on ? "active" : "arrêtée");
-        else printf("OK recopie %s\n", on ? "demandée" : "arrêtée");
+        if (value == (on ? 1 : 0)) printf(TR("OK recopie déjà %s\n", "OK mirroring already %s\n"), on ? TR("active", "on") : TR("arrêtée", "stopped"));
+        else printf(TR("OK recopie %s\n", "OK mirroring %s\n"), on ? TR("demandée", "requested") : TR("arrêtée", "stopped"));
         return 0;
     }
 }

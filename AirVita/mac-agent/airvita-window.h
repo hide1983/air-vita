@@ -3,6 +3,17 @@
 
 #include <sys/types.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* helper processes: language of the messages for the Vita, AIRVITA_LANG=en|fr
+ * set by the agent from the LANG command of the Vita (French by default) */
+static inline int airvita_lang_en(void)
+{
+    const char *l = getenv("AIRVITA_LANG");
+    return l && !strncmp(l, "en", 2);
+}
+#define TR(fr, en) (airvita_lang_en() ? (en) : (fr))
 
 /* airvita-agent.c: pids whose executable is inside the application */
 int airvita_find_app_pids(const char *target, int is_path, pid_t *out, int max);

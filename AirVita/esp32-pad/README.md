@@ -1,5 +1,7 @@
 # AirVita Pad (ESP32-S3)
 
+**Français** · [English](README.en.md)
+
 Petit adaptateur branché sur un port USB du Mac. Le Mac le voit comme une **manette PS4 filaire** (DualShock 4, Sony 054C:09CC). La Vita lui envoie ses touches par le **Wi-Fi** : plus de Bluetooth, plus de plugin manette sur la Vita, rien à installer sur le Mac.
 
 ```
@@ -47,7 +49,7 @@ Dans `ux0:data/AirVita/config.txt` :
 pad=wifi
 ```
 
-(`pad=bt` pour revenir au Bluetooth.) Le menu d'AirVita affiche l'état de l'adaptateur ; le bouton **CHERCHER L'ADAPTATEUR** relance la recherche. Si la recherche échoue sur ton réseau, donne l'adresse de la carte : `pad_ip=192.168.x.x` (visible dans l'interface de ta box, nom `airvita-pad`).
+(`pad=bt` pour revenir au Bluetooth.) Le menu d'AirVita affiche l'état de l'adaptateur dans la tuile **ADAPTATEUR WI-FI** ; la toucher relance la recherche. Si la recherche échoue sur ton réseau, donne l'adresse de la carte : `pad_ip=192.168.x.x` (visible dans l'interface de ta box, nom `airvita-pad`).
 
 Le plugin Bluetooth n'est plus nécessaire dans ce mode (tu peux le laisser installé).
 

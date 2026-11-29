@@ -22,6 +22,43 @@ import Darwin
 import CoreWLAN
 import CoreLocation
 
+// MARK: - Language (French / English, can be changed at any time)
+
+final class Lang: ObservableObject, @unchecked Sendable {
+    static let shared = Lang()
+
+    @Published var en: Bool {
+        didSet {
+            UserDefaults.standard.set(en ? "en" : "fr", forKey: "lang")
+            Lang.writeAgentLanguage(en)
+        }
+    }
+
+    init() {
+        if let saved = UserDefaults.standard.string(forKey: "lang") {
+            en = saved == "en"
+        } else {
+            en = !(Locale.preferredLanguages.first ?? "fr").hasPrefix("fr")
+        }
+    }
+
+    var code: String { en ? "en" : "fr" }
+
+    /// language of the agent's dialogs on the Mac (it reads lang.txt each time)
+    static func writeAgentLanguage(_ en: Bool) {
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/AirVita")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? Data((en ? "en\n" : "fr\n").utf8).write(to: dir.appendingPathComponent("lang.txt"))
+    }
+}
+
+/// text in the current language
+func L(_ fr: String, _ en: String) -> String { Lang.shared.en ? en : fr }
+
+/// same, as a Text (keeps the **bold** markdown)
+func LT(_ fr: String, _ en: String) -> Text { Text(LocalizedStringKey(L(fr, en))) }
+
 // MARK: - Shell
 
 struct ShellResult {
@@ -109,7 +146,7 @@ final class FTPControl {
 
     init(ip: String, port: Int, timeout: Int32 = 4000) throws {
         fd = socket(AF_INET, SOCK_STREAM, 0)
-        if fd < 0 { throw InstallError("socket : \(String(cString: strerror(errno)))") }
+        if fd < 0 { throw InstallError(L("socket : \(String(cString: strerror(errno)))", "socket: \(String(cString: strerror(errno)))")) }
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         let flags = fcntl(fd, F_GETFL, 0)
@@ -121,7 +158,7 @@ final class FTPControl {
         addr.sin_port = in_port_t(UInt16(port).bigEndian)
         guard inet_pton(AF_INET, ip, &addr.sin_addr) == 1 else {
             closeSocket()
-            throw InstallError("Adresse invalide : \(ip)")
+            throw InstallError(L("Adresse invalide : \(ip)", "Invalid address: \(ip)"))
         }
         let r = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -131,14 +168,14 @@ final class FTPControl {
         if r != 0 && errno != EINPROGRESS {
             let e = String(cString: strerror(errno))
             closeSocket()
-            throw InstallError("Connexion à \(ip):\(port) impossible : \(e)")
+            throw InstallError(L("Connexion à \(ip):\(port) impossible : \(e)", "Cannot connect to \(ip):\(port): \(e)"))
         }
         var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
         var err: Int32 = 0
         var len = socklen_t(MemoryLayout<Int32>.size)
         if poll(&pfd, 1, timeout) <= 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err != 0 {
             closeSocket()
-            throw InstallError("Pas de réponse de \(ip):\(port)" + (err != 0 ? " (\(String(cString: strerror(err))))" : ""))
+            throw InstallError(L("Pas de réponse de \(ip):\(port)", "No answer from \(ip):\(port)") + (err != 0 ? " (\(String(cString: strerror(err))))" : ""))
         }
         _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
     }
@@ -172,14 +209,14 @@ final class FTPControl {
                 continue
             }
             let left = deadline.timeIntervalSinceNow
-            if left <= 0 { throw InstallError("La Vita ne répond plus (délai dépassé)") }
+            if left <= 0 { throw InstallError(L("La Vita ne répond plus (délai dépassé)", "The Vita does not answer any more (timeout)")) }
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let n = poll(&pfd, 1, Int32(min(left, 2) * 1000))
-            if n < 0 { throw InstallError("Erreur réseau : \(String(cString: strerror(errno)))") }
+            if n < 0 { throw InstallError(L("Erreur réseau : \(String(cString: strerror(errno)))", "Network error: \(String(cString: strerror(errno)))")) }
             if n == 0 { continue }
             var chunk = [UInt8](repeating: 0, count: 1024)
             let r = recv(fd, &chunk, chunk.count, 0)
-            if r <= 0 { throw InstallError("La Vita a fermé la connexion FTP") }
+            if r <= 0 { throw InstallError(L("La Vita a fermé la connexion FTP", "The Vita closed the FTP connection")) }
             buffer += chunk[0..<r]
         }
     }
@@ -187,20 +224,20 @@ final class FTPControl {
     func send(_ command: String, timeout: TimeInterval = 15) throws -> (code: Int, text: String) {
         let bytes = Array((command + "\r\n").utf8)
         let sent = bytes.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, bytes.count, 0) }
-        if sent != bytes.count { throw InstallError("Envoi de « \(command) » impossible") }
+        if sent != bytes.count { throw InstallError(L("Envoi de « \(command) » impossible", "Cannot send \"\(command)\"")) }
         return try readReply(timeout: timeout)
     }
 
     /// Greeting + anonymous login (ftpvita accepts any user).
     func login() throws {
         let hello = try readReply(timeout: 5)
-        guard hello.code == 220 else { throw InstallError("Réponse inattendue du serveur FTP : \(hello.text)") }
+        guard hello.code == 220 else { throw InstallError(L("Réponse inattendue du serveur FTP : \(hello.text)", "Unexpected answer from the FTP server: \(hello.text)")) }
         let user = try send("USER anonymous")
         if user.code == 331 || user.code == 332 {
             let pass = try send("PASS airvita")
-            guard pass.code / 100 == 2 else { throw InstallError("Connexion FTP refusée : \(pass.text)") }
+            guard pass.code / 100 == 2 else { throw InstallError(L("Connexion FTP refusée : \(pass.text)", "FTP login refused: \(pass.text)")) }
         } else if user.code / 100 != 2 {
-            throw InstallError("Connexion FTP refusée : \(user.text)")
+            throw InstallError(L("Connexion FTP refusée : \(user.text)", "FTP login refused: \(user.text)"))
         }
     }
 
@@ -250,7 +287,7 @@ struct VitaFTP {
     func upload(_ local: URL, to remoteDir: String) async throws {
         let r = await runProcess("/usr/bin/curl", curlBase + ["--max-time", "900", "-T", local.path, url(remoteDir + "/")])
         if r.status != 0 {
-            throw InstallError("Envoi de \(local.lastPathComponent) vers \(remoteDir) impossible (curl \(r.status)) \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+            throw InstallError(L("Envoi de \(local.lastPathComponent) vers \(remoteDir) impossible (curl \(r.status)) \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))", "Cannot send \(local.lastPathComponent) to \(remoteDir) (curl \(r.status)) \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))"))
         }
     }
 
@@ -463,9 +500,9 @@ enum StreamPreset: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .mobile: return "4G / connexion lente : 960×544, 30 i/s, 3 Mb/s"
-        case .balanced: return "Équilibré : 960×544, 60 i/s, 5 Mb/s"
-        case .quality: return "Qualité (bon Wi-Fi) : 1280×720, 60 i/s, 10 Mb/s"
+        case .mobile: return L("4G / connexion lente : 960×544, 30 i/s, 3 Mb/s", "4G / slow connection: 960×544, 30 fps, 3 Mb/s")
+        case .balanced: return L("Équilibré : 960×544, 60 i/s, 5 Mb/s", "Balanced: 960×544, 60 fps, 5 Mb/s")
+        case .quality: return L("Qualité (bon Wi-Fi) : 1280×720, 60 i/s, 10 Mb/s", "Quality (good Wi-Fi): 1280×720, 60 fps, 10 Mb/s")
         }
     }
     var values: [String: String] {
@@ -498,18 +535,20 @@ enum IniConfig {
 }
 
 enum RemotePlay {
-    static let packages: [MoonlightPackage] = [
+    static var packages: [MoonlightPackage] { [
         MoonlightPackage(
-            titleID: "XYZZ00002", name: "Vita Moonlight 1.0 (officiel)",
-            detail: "La version de référence, mise à jour en novembre 2026 : nouvelle interface (l'ancienne reste disponible), latence réduite. Recommandé.",
+            titleID: "XYZZ00002", name: L("Vita Moonlight 1.0 (officiel)", "Vita Moonlight 1.0 (official)"),
+            detail: L("La version de référence, mise à jour en novembre 2026 : nouvelle interface (l'ancienne reste disponible), latence réduite. Recommandé.",
+                      "The reference version, updated in November 2026: new interface (the old one is still available), lower latency. Recommended."),
             vpk: URL(string: "https://github.com/xyzz/vita-moonlight/releases/latest/download/moonlight.vpk")!,
             fileName: "moonlight.vpk", configPath: "ux0:/data/moonlight/moonlight.conf"),
         MoonlightPackage(
-            titleID: "VMOON0001", name: "VitaMoon 1.0 « Nouvelle Lune »",
-            detail: "Variante pensée pour Sunshine, avec reconnexion automatique. S'installe à côté de Moonlight sans le remplacer. Réglages à faire dans l'application.",
+            titleID: "VMOON0001", name: L("VitaMoon 1.0 « Nouvelle Lune »", "VitaMoon 1.0 \"New Moon\""),
+            detail: L("Variante pensée pour Sunshine, avec reconnexion automatique. S'installe à côté de Moonlight sans le remplacer. Réglages à faire dans l'application.",
+                      "A variant made for Sunshine, with automatic reconnection. Installs next to Moonlight without replacing it. Settings are made in the app."),
             vpk: URL(string: "https://github.com/LouisF37/VitaMoon/releases/download/v1.0.0/vitamoon-v1.0.0.vpk")!,
             fileName: "vitamoon-v1.0.0.vpk", configPath: nil),
-    ]
+    ] }
     static var moonlightTitleID: String { packages[0].titleID }
     static let sunshinePage = URL(string: "https://github.com/LizardByte/Sunshine/releases/latest")!
     static let sunshineWebUI = URL(string: "https://localhost:47990")!
@@ -644,12 +683,12 @@ enum PadFlasher {
     static func trimmedFirmware(_ data: Data) throws -> Data {
         let limit = 0x290000
         guard let last = data.lastIndex(where: { $0 != 0xFF }) else {
-            throw InstallError("Programme de l'adaptateur vide")
+            throw InstallError(L("Programme de l'adaptateur vide", "Adapter firmware is empty"))
         }
         let used = data.distance(from: data.startIndex, to: last) + 1
         let size = (used + 0xFFF) & ~0xFFF
         guard size <= limit else {
-            throw InstallError("Programme de l'adaptateur trop gros (il déborde sur le secteur Wi-Fi à 0x290000)")
+            throw InstallError(L("Programme de l'adaptateur trop gros (il déborde sur le secteur Wi-Fi à 0x290000)", "Adapter firmware too big (it overlaps the Wi-Fi sector at 0x290000)"))
         }
         return data.prefix(min(size, data.count))
     }
@@ -658,7 +697,7 @@ enum PadFlasher {
     /// opening the port usually restarts the board, so its start-up shows too
     static func readLog(port: String, seconds: Double) -> (lines: [String], error: String?) {
         let fd = open(port, O_RDWR | O_NOCTTY | O_NONBLOCK)
-        guard fd >= 0 else { return ([], "port \(port) impossible à ouvrir (\(String(cString: strerror(errno))))") }
+        guard fd >= 0 else { return ([], L("port \(port) impossible à ouvrir (\(String(cString: strerror(errno))))", "cannot open port \(port) (\(String(cString: strerror(errno))))")) }
         defer { close(fd) }
         var t = termios()
         tcgetattr(fd, &t)
@@ -704,11 +743,11 @@ enum PadFlasher {
             return String(rest.prefix { $0 != " " })
         }
         let wifi = value("wifi"), ssid = value("ssid"), ip = value("ip")
-        var text = "Wi-Fi « \(ssid) » : \(wifi)"
-        if ip != "-" && !ip.isEmpty { text += ", adresse \(ip), signal \(value("rssi")) dBm" }
-        text += value("usb") == "1" ? " · reconnue par le Mac" : " · pas reconnue par le Mac (prise USB native ?)"
-        text += value("vita") == "1" ? " · la Vita envoie ses touches" : " · rien reçu de la Vita"
-        if line.contains("(config.h)") { text += " · Wi-Fi de config.h (pas celui de l'assistant)" }
+        var text = L("Wi-Fi « \(ssid) » : \(wifi)", "Wi-Fi \"\(ssid)\": \(wifi)")
+        if ip != "-" && !ip.isEmpty { text += L(", adresse \(ip), signal \(value("rssi")) dBm", ", address \(ip), signal \(value("rssi")) dBm") }
+        text += value("usb") == "1" ? L(" · reconnue par le Mac", " · seen by the Mac") : L(" · pas reconnue par le Mac (prise USB native ?)", " · not seen by the Mac (native USB port?)")
+        text += value("vita") == "1" ? L(" · la Vita envoie ses touches", " · the Vita sends its buttons") : L(" · rien reçu de la Vita", " · nothing received from the Vita")
+        if line.contains("(config.h)") { text += L(" · Wi-Fi de config.h (pas celui de l'assistant)", " · Wi-Fi from config.h (not the installer's one)") }
         return text
     }
 
@@ -824,16 +863,16 @@ enum PadFlasher {
     static func explain(_ output: String) -> String {
         let o = output.lowercased()
         if o.contains("failed to connect") || o.contains("no serial data received") || o.contains("timed out waiting for packet") {
-            return "La carte ne répond pas. Maintiens le bouton BOOT, appuie sur RESET (ou débranche/rebranche la carte en gardant BOOT appuyé), relâche BOOT, puis recommence."
+            return L("La carte ne répond pas. Maintiens le bouton BOOT, appuie sur RESET (ou débranche/rebranche la carte en gardant BOOT appuyé), relâche BOOT, puis recommence.", "The board does not answer. Hold the BOOT button, press RESET (or unplug/replug the board while holding BOOT), release BOOT, then try again.")
         }
         if o.contains("resource busy") || o.contains("could not open port") || o.contains("permission denied") {
-            return "Le port est occupé : ferme Arduino IDE ou tout moniteur série, puis recommence."
+            return L("Le port est occupé : ferme Arduino IDE ou tout moniteur série, puis recommence.", "The port is busy: close Arduino IDE or any serial monitor, then try again.")
         }
         if o.contains("this chip is esp32") && !o.contains("esp32-s3") || o.contains("wrong chip") || o.contains("unexpected chip") {
-            return "Ce n'est pas un ESP32-S3 : il faut une carte ESP32-S3 (USB natif)."
+            return L("Ce n'est pas un ESP32-S3 : il faut une carte ESP32-S3 (USB natif).", "This is not an ESP32-S3: an ESP32-S3 board (native USB) is needed.")
         }
         if o.contains("does not exist") || o.contains("no such file or directory") {
-            return "La carte n'est plus sur ce port : rebranche-la, puis « Actualiser »."
+            return L("La carte n'est plus sur ce port : rebranche-la, puis « Actualiser ».", "The board is not on this port any more: plug it in again, then \"Refresh\".")
         }
         // the real reason, not the banner ("esptool v5.x") that may come last
         let lines = output.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
@@ -843,8 +882,8 @@ enum PadFlasher {
             let x = l.lowercased()
             return x.contains("error") || x.contains("fatal") || x.contains("failed") || x.contains("errno")
                 || x.contains("invalid") || x.contains("unrecognized") || x.contains("usage:")
-        }) ?? lines.last ?? "esptool s'est arrêté sans message"
-        return "Programmation impossible : \(reason)"
+        }) ?? lines.last ?? L("esptool s'est arrêté sans message", "esptool stopped without a message")
+        return L("Programmation impossible : \(reason)", "Programming failed: \(reason)")
     }
 }
 
@@ -895,14 +934,14 @@ final class WifiScanner: NSObject, CLLocationManagerDelegate {
 
     /// blocking (a few seconds): run it off the main thread
     static func scan() -> (networks: [WifiNetwork], error: String?) {
-        guard let iface = CWWiFiClient.shared().interface() else { return ([], "pas d'interface Wi-Fi sur ce Mac") }
-        guard iface.powerOn() else { return ([], "le Wi-Fi du Mac est éteint") }
+        guard let iface = CWWiFiClient.shared().interface() else { return ([], L("pas d'interface Wi-Fi sur ce Mac", "no Wi-Fi interface on this Mac")) }
+        guard iface.powerOn() else { return ([], L("le Wi-Fi du Mac est éteint", "the Mac's Wi-Fi is off")) }
         let current = iface.ssid()
         let found: Set<CWNetwork>
         do {
             found = try iface.scanForNetworks(withName: nil)
         } catch {
-            return ([], "recherche impossible : \(error.localizedDescription)")
+            return ([], L("recherche impossible : \(error.localizedDescription)", "scan failed: \(error.localizedDescription)"))
         }
         var best: [String: (rssi: Int, has24: Bool)] = [:]
         for n in found {
@@ -916,7 +955,7 @@ final class WifiScanner: NSObject, CLLocationManagerDelegate {
             best[c] = (iface.rssiValue(), iface.wlanChannel()?.channelBand != .band5GHz)
         }
         if best.isEmpty && !found.isEmpty {
-            return ([], "macOS cache les noms des Wi-Fi : autorise « Installer AirVita » dans Réglages Système > Confidentialité et sécurité > Service de localisation")
+            return ([], L("macOS cache les noms des Wi-Fi : autorise « Installer AirVita » dans Réglages Système > Confidentialité et sécurité > Service de localisation", "macOS hides the Wi-Fi names: allow \"Installer AirVita\" in System Settings > Privacy & Security > Location Services"))
         }
         let list = best.map { WifiNetwork(ssid: $0.key, rssi: $0.value.rssi, has24GHz: $0.value.has24, current: $0.key == current) }
             .sorted { a, b in
@@ -933,13 +972,13 @@ enum Step: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .welcome: return "Bienvenue"
+        case .welcome: return L("Bienvenue", "Welcome")
         case .vita: return "PS Vita"
         case .mac: return "Mac"
-        case .settings: return "Réglages"
-        case .pad: return "Manette Wi-Fi"
-        case .remote: return "À distance"
-        case .done: return "Terminé"
+        case .settings: return L("Réglages", "Settings")
+        case .pad: return L("Manette Wi-Fi", "Wi-Fi controller")
+        case .remote: return L("À distance", "Remote")
+        case .done: return L("Terminé", "Done")
         }
     }
     var icon: String {
@@ -1055,7 +1094,7 @@ final class InstallerModel: ObservableObject {
     // MARK: Vita
 
     func scan() {
-        perform("Recherche de la PS Vita sur le réseau") {
+        perform(L("Recherche de la PS Vita sur le réseau", "Looking for the PS Vita on the network")) {
             self.scanProgress = 0
             let found = await withCheckedContinuation { (cont: CheckedContinuation<[String], Never>) in
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -1069,10 +1108,10 @@ final class InstallerModel: ObservableObject {
             self.foundVitas = found
             if let first = found.first {
                 self.vitaIP = first
-                self.say("PS Vita trouvée : \(first)")
+                self.say(L("PS Vita trouvée : \(first)", "PS Vita found: \(first)"))
                 await self.checkVita()
             } else {
-                throw InstallError("Aucune PS Vita trouvée. Vérifie que VitaShell affiche bien l'écran FTP (bouton SELECT) et que la Vita est sur le même Wi-Fi que le Mac, ou tape l'adresse affichée par VitaShell.")
+                throw InstallError(L("Aucune PS Vita trouvée. Vérifie que VitaShell affiche bien l'écran FTP (bouton SELECT) et que la Vita est sur le même Wi-Fi que le Mac, ou tape l'adresse affichée par VitaShell.", "No PS Vita found. Check that VitaShell shows its FTP screen (SELECT button) and that the Vita is on the same Wi-Fi as the Mac, or type the address shown by VitaShell."))
             }
         }
     }
@@ -1081,52 +1120,52 @@ final class InstallerModel: ObservableObject {
         UserDefaults.standard.set(vitaIP, forKey: "vitaIP")
         let problem = await ftp.check()
         vitaReachable = problem == nil
-        say(problem == nil ? "Connexion FTP à \(vitaIP) : OK" : "Connexion FTP à \(vitaIP) impossible : \(problem!)")
+        say(problem == nil ? L("Connexion FTP à \(vitaIP) : OK", "FTP connection to \(vitaIP): OK") : L("Connexion FTP à \(vitaIP) impossible : \(problem!)", "FTP connection to \(vitaIP) failed: \(problem!)"))
     }
 
     func installOnVita() {
-        perform("Installation sur la PS Vita") {
+        perform(L("Installation sur la PS Vita", "Installing on the PS Vita")) {
             let ftp = self.ftp
             if let problem = await ftp.check() {
-                throw InstallError("La PS Vita ne répond pas (\(problem)). Ouvre VitaShell, appuie sur SELECT, et vérifie l'adresse \(self.vitaIP).")
+                throw InstallError(L("La PS Vita ne répond pas (\(problem)). Ouvre VitaShell, appuie sur SELECT, et vérifie l'adresse \(self.vitaIP).", "The PS Vita does not answer (\(problem)). Open VitaShell, press SELECT, and check the address \(self.vitaIP)."))
             }
             for file in [self.vpk] + (self.installBluetoothPlugin ? [self.plugin] : []) {
                 guard FileManager.default.fileExists(atPath: file.path) else {
-                    throw InstallError("Fichier manquant dans l'application : \(file.lastPathComponent)")
+                    throw InstallError(L("Fichier manquant dans l'application : \(file.lastPathComponent)", "File missing in the application: \(file.lastPathComponent)"))
                 }
             }
 
             // 1. the application
-            self.busyText = "Envoi d'AirVita (quelques secondes)..."
+            self.busyText = L("Envoi d'AirVita (quelques secondes)...", "Sending AirVita (a few seconds)...")
             try await ftp.upload(self.vpk, to: "ux0:/data")
-            self.say("AirVita.vpk envoyé")
-            self.busyText = "Installation d'AirVita sur la Vita (jusqu'à une minute)..."
+            self.say(L("AirVita.vpk envoyé", "AirVita.vpk sent"))
+            self.busyText = L("Installation d'AirVita sur la Vita (jusqu'à une minute)...", "Installing AirVita on the Vita (up to a minute)...")
             let prom = await ftp.command("PROM ux0:/data/AirVita.vpk", timeout: 300)
             if !prom.ok {
-                throw InstallError("VitaShell n'a pas pu installer AirVita (\(prom.text)). Vérifie que VitaShell est à jour et toujours sur son écran FTP, puis réessaie.")
+                throw InstallError(L("VitaShell n'a pas pu installer AirVita (\(prom.text)). Vérifie que VitaShell est à jour et toujours sur son écran FTP, puis réessaie.", "VitaShell could not install AirVita (\(prom.text)). Check that VitaShell is up to date and still on its FTP screen, then try again."))
             }
-            self.say("AirVita installé (\(prom.text))")
+            self.say(L("AirVita installé (\(prom.text))", "AirVita installed (\(prom.text))"))
             _ = await ftp.command("DELE /ux0:/data/AirVita.vpk")
 
             // 2. the Bluetooth controller plugin
             if self.installBluetoothPlugin {
-                self.busyText = "Installation du plugin manette..."
+                self.busyText = L("Installation du plugin manette...", "Installing the controller plugin...")
                 try await ftp.upload(self.plugin, to: "ur0:/tai")
-                self.say("Plugin copié dans ur0:tai")
+                self.say(L("Plugin copié dans ur0:tai", "Plugin copied to ur0:tai"))
                 try await self.updateTaiConfig(ftp)
             }
 
             // 3. AirVita settings
             try await self.writeSettings(ftp)
             self.vitaDone = true
-            self.say("✔︎ PS Vita prête")
+            self.say(L("✔︎ PS Vita prête", "✔︎ PS Vita ready"))
         }
     }
 
     /// taiHEN reads ux0:tai/config.txt if it exists, otherwise ur0:tai/config.txt
     private func updateTaiConfig(_ ftp: VitaFTP) async throws {
         try await editTaiConfig(ftp, already: { TaiConfig.hasPlugin($0) && $0.contains(TaiConfig.pluginLine) },
-                                change: TaiConfig.addPlugin(to:), what: "Plugin manette")
+                                change: TaiConfig.addPlugin(to:), what: L("Plugin manette", "Controller plugin"))
     }
 
     private func editTaiConfig(_ ftp: VitaFTP, already: (String) -> Bool, change: (String) -> String,
@@ -1138,19 +1177,19 @@ final class InstallerModel: ObservableObject {
             data = await ftp.download("ur0:/tai/config.txt")
         }
         guard let data, let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-            throw InstallError("Configuration de taiHEN introuvable (ur0:tai/config.txt). HENkaku/Enso est-il bien installé ?")
+            throw InstallError(L("Configuration de taiHEN introuvable (ur0:tai/config.txt). HENkaku/Enso est-il bien installé ?", "taiHEN configuration not found (ur0:tai/config.txt). Is HENkaku/Enso installed?"))
         }
         if already(text) {
-            say("\(what) : déjà dans \(dir)/config.txt")
+            say(L("\(what) : déjà dans \(dir)/config.txt", "\(what): already in \(dir)/config.txt"))
             return
         }
         // keep the original once
         if await ftp.download("\(dir)/config_avant_airvita.txt") == nil {
             try await ftp.uploadData(data, name: "config_avant_airvita.txt", to: dir)
-            say("Sauvegarde : \(dir)/config_avant_airvita.txt")
+            say(L("Sauvegarde : \(dir)/config_avant_airvita.txt", "Backup: \(dir)/config_avant_airvita.txt"))
         }
         try await ftp.uploadData(Data(change(text).utf8), name: "config.txt", to: dir)
-        say("\(what) : ajouté à \(dir)/config.txt")
+        say(L("\(what) : ajouté à \(dir)/config.txt", "\(what): added to \(dir)/config.txt"))
     }
 
     private func writeSettings(_ ftp: VitaFTP) async throws {
@@ -1161,16 +1200,17 @@ final class InstallerModel: ObservableObject {
             "audio": sound ? "1" : "0",
             "pad": wifiPad ? "wifi" : "bt",
             "auto_mirror": autoMirror ? "1" : "0",
+            "lang": Lang.shared.code,
         ])
         await ftp.makeDirectory("/ux0:/data/AirVita")
         try await ftp.uploadData(Data(text.utf8), name: "config.txt", to: "ux0:/data/AirVita")
-        say("Réglages d'AirVita enregistrés")
+        say(L("Réglages d'AirVita enregistrés", "AirVita settings saved"))
     }
 
     func saveSettingsOnly() {
-        perform("Enregistrement des réglages sur la Vita") {
+        perform(L("Enregistrement des réglages sur la Vita", "Saving the settings on the Vita")) {
             if let problem = await self.ftp.check() {
-                throw InstallError("La PS Vita ne répond pas (\(problem)) : ouvre VitaShell et appuie sur SELECT.")
+                throw InstallError(L("La PS Vita ne répond pas (\(problem)) : ouvre VitaShell et appuie sur SELECT.", "The PS Vita does not answer (\(problem)): open VitaShell and press SELECT."))
             }
             try await self.writeSettings(self.ftp)
         }
@@ -1186,7 +1226,7 @@ final class InstallerModel: ObservableObject {
         wifiScanner.authorize { allowed in
             Task { @MainActor in
                 if !allowed {
-                    self.wifiMessage = "Pour voir les noms des Wi-Fi, macOS demande l'accès à la localisation : Réglages Système > Confidentialité et sécurité > Service de localisation > Installer AirVita. Sinon, tape le nom à la main."
+                    self.wifiMessage = L("Pour voir les noms des Wi-Fi, macOS demande l'accès à la localisation : Réglages Système > Confidentialité et sécurité > Service de localisation > Installer AirVita. Sinon, tape le nom à la main.", "To see the Wi-Fi names, macOS asks for location access: System Settings > Privacy & Security > Location Services > Installer AirVita. Otherwise, type the name by hand.")
                 }
                 let result = await withCheckedContinuation { (cont: CheckedContinuation<([WifiNetwork], String?), Never>) in
                     DispatchQueue.global(qos: .userInitiated).async {
@@ -1196,7 +1236,7 @@ final class InstallerModel: ObservableObject {
                 }
                 self.wifiNetworks = result.0
                 if let e = result.1 { self.wifiMessage = e }
-                else if result.0.isEmpty { self.wifiMessage = "Aucun Wi-Fi trouvé." }
+                else if result.0.isEmpty { self.wifiMessage = L("Aucun Wi-Fi trouvé.", "No Wi-Fi found.") }
                 if self.padSSID.isEmpty, let pick = result.0.first(where: { $0.current && $0.has24GHz }) ?? result.0.first(where: { $0.has24GHz }) {
                     self.padSSID = pick.ssid
                 }
@@ -1209,15 +1249,15 @@ final class InstallerModel: ObservableObject {
     func fillWifiPassword() {
         let ssid = padSSID.trimmingCharacters(in: .whitespaces)
         guard !ssid.isEmpty else { return }
-        perform("Lecture du mot de passe enregistré de « \(ssid) »") {
+        perform(L("Lecture du mot de passe enregistré de « \(ssid) »", "Reading the saved password of \"\(ssid)\"")) {
             let r = await runProcess("/usr/bin/security",
                                      ["find-generic-password", "-D", "AirPort network password", "-a", ssid, "-w"])
             let pw = r.output.trimmingCharacters(in: .newlines)
             if r.status == 0, !pw.isEmpty, !pw.contains("\n") {
                 self.padPassword = pw
-                self.say("Mot de passe de « \(ssid) » repris du trousseau du Mac")
+                self.say(L("Mot de passe de « \(ssid) » repris du trousseau du Mac", "Password of \"\(ssid)\" taken from the Mac's keychain"))
             } else {
-                throw InstallError("Mot de passe introuvable dans le trousseau (ou accès refusé) : tape-le à la main.")
+                throw InstallError(L("Mot de passe introuvable dans le trousseau (ou accès refusé) : tape-le à la main.", "Password not found in the keychain (or access refused): type it by hand."))
             }
         }
     }
@@ -1225,43 +1265,47 @@ final class InstallerModel: ObservableObject {
     /// looks for the adapter on the Wi-Fi like the Vita does; when found,
     /// gives its address to the Vita (pad_ip), which then needs no broadcast
     func checkPadOnNetwork() {
-        perform("Recherche de l'adaptateur sur le Wi-Fi") {
+        perform(L("Recherche de l'adaptateur sur le Wi-Fi", "Looking for the adapter on the Wi-Fi")) {
             self.padFound = nil
             let list = await withCheckedContinuation { (cont: CheckedContinuation<[(ip: String, name: String, state: String)], Never>) in
                 DispatchQueue.global(qos: .userInitiated).async { cont.resume(returning: PadFlasher.findOnNetwork()) }
             }
             guard let pad = list.first else {
-                throw InstallError("""
+                throw InstallError(L("""
                 Aucun adaptateur ne répond sur le Wi-Fi de ce Mac. Regarde le voyant de la carte : \
                 rouge = pas connectée au Wi-Fi (mot de passe, réseau 5 GHz seulement, ou réseau « invité » : \
                 refais « Changer seulement le Wi-Fi ») ; bleu ou violet = connectée, mais pas au même réseau que ce Mac.
-                """)
+                """, """
+                No adapter answers on this Mac's Wi-Fi. Look at the board's LED: \
+                red = not connected to the Wi-Fi (password, 5 GHz-only network, or "guest" network: \
+                run "Change the Wi-Fi only" again); blue or purple = connected, but not to the same network as this Mac.
+                """))
             }
-            for p in list { self.say("Adaptateur « \(p.name) » à \(p.ip)\(p.state.isEmpty ? "" : " (\(p.state))")") }
-            self.padFound = "« \(pad.name) » à \(pad.ip)"
+            for p in list { self.say(L("Adaptateur « \(p.name) » à \(p.ip)\(p.state.isEmpty ? "" : " (\(p.state))")", "Adapter \"\(p.name)\" at \(p.ip)\(p.state.isEmpty ? "" : " (\(p.state))")")) }
+            self.padFound = L("« \(pad.name) » à \(pad.ip)", "\"\(pad.name)\" at \(pad.ip)")
             if pad.state.hasPrefix("AVPAD- ") {
-                self.say("Il est associé à une autre Vita : maintiens BOOT 3 s sur la carte pour l'oublier.")
+                self.say(L("Il est associé à une autre Vita : maintiens BOOT 3 s sur la carte pour l'oublier.", "It is paired with another Vita: hold BOOT 3 s on the board to forget it."))
             }
 
             // the Vita: adapter mode, with its address
             self.wifiPad = true
             guard !self.vitaIP.isEmpty, await self.ftp.check() == nil else {
-                self.say("Pour la Vita : ouvre VitaShell (SELECT) et refais cette vérification, elle y enregistrera l'adresse \(pad.ip).")
+                self.say(L("Pour la Vita : ouvre VitaShell (SELECT) et refais cette vérification, elle y enregistrera l'adresse \(pad.ip).", "For the Vita: open VitaShell (SELECT) and run this check again, it will save the address \(pad.ip) there."))
                 return
             }
             let current = await self.ftp.download("ux0:/data/AirVita/config.txt").flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let text = AirVitaConfig.update(current, with: ["pad": "wifi", "pad_ip": pad.ip])
             await self.ftp.makeDirectory("/ux0:/data/AirVita")
             try await self.ftp.uploadData(Data(text.utf8), name: "config.txt", to: "ux0:/data/AirVita")
-            self.say("✔︎ Vita réglée : manette Wi-Fi, adaptateur à \(pad.ip). Relance AirVita.")
+            self.say(L("✔︎ Vita réglée : manette Wi-Fi, adaptateur à \(pad.ip). Relance AirVita.", "✔︎ Vita set: Wi-Fi controller, adapter at \(pad.ip). Restart AirVita."))
         }
     }
 
     /// the board's log through its UART port (the USB port can stay plugged in)
     func readPadLog() {
-        perform("Lecture du journal de la carte") {
+        perform(L("Lecture du journal de la carte", "Reading the board's log")) {
             guard !self.padPort.isEmpty else {
-                throw InstallError("Branche aussi la prise UART de la carte au Mac, puis « Actualiser ».")
+                throw InstallError(L("Branche aussi la prise UART de la carte au Mac, puis « Actualiser ».", "Also plug the board's UART port into the Mac, then \"Refresh\"."))
             }
             self.padStatus = nil
             let port = self.padPort
@@ -1273,14 +1317,14 @@ final class InstallerModel: ObservableObject {
             }
             if let e = r.1 { throw InstallError(e) }
             guard !r.0.isEmpty else {
-                throw InstallError("La carte n'a rien écrit sur \(port) : est-ce bien sa prise UART ? (programme ancien : reprogramme-la)")
+                throw InstallError(L("La carte n'a rien écrit sur \(port) : est-ce bien sa prise UART ? (programme ancien : reprogramme-la)", "The board wrote nothing on \(port): is it really its UART port? (old firmware: program it again)"))
             }
-            for line in r.0.suffix(12) { self.say("  carte : " + line) }
+            for line in r.0.suffix(12) { self.say(L("  carte : ", "  board: ") + line) }
             if let status = r.0.last(where: { $0.hasPrefix("AVPAD-STATUS") }) {
                 self.padStatus = PadFlasher.explainStatus(status)
                 self.say(self.padStatus!)
             } else {
-                self.say("Pas encore de ligne d'état : reprogramme la carte avec cette version de l'assistant.")
+                self.say(L("Pas encore de ligne d'état : reprogramme la carte avec cette version de l'assistant.", "No status line yet: program the board again with this version of the installer."))
             }
         }
     }
@@ -1292,26 +1336,26 @@ final class InstallerModel: ObservableObject {
 
     /// full: program + Wi-Fi; otherwise only the Wi-Fi sector (keeps the paired Vita)
     func flashPad(full: Bool) {
-        perform(full ? "Programmation de l'adaptateur AirVita Pad" : "Nouveau Wi-Fi pour l'adaptateur") {
+        perform(full ? L("Programmation de l'adaptateur AirVita Pad", "Programming the AirVita Pad adapter") : L("Nouveau Wi-Fi pour l'adaptateur", "New Wi-Fi for the adapter")) {
             let ssid = self.padSSID.trimmingCharacters(in: .whitespaces)
             let name = self.padName.trimmingCharacters(in: .whitespaces)
-            guard !ssid.isEmpty else { throw InstallError("Indique le nom du Wi-Fi (le même que celui de la Vita).") }
-            guard ssid.utf8.count <= 32 else { throw InstallError("Nom du Wi-Fi trop long (32 caractères au plus).") }
+            guard !ssid.isEmpty else { throw InstallError(L("Indique le nom du Wi-Fi (le même que celui de la Vita).", "Enter the Wi-Fi name (the same as the Vita's).")) }
+            guard ssid.utf8.count <= 32 else { throw InstallError(L("Nom du Wi-Fi trop long (32 caractères au plus).", "Wi-Fi name too long (32 characters at most).")) }
             if self.padOpenNetwork {
                 self.padPassword = ""
             } else {
                 guard !self.padPassword.isEmpty else {
-                    throw InstallError("Tape le mot de passe du Wi-Fi (ou « Mot de passe du Mac »). Réseau sans mot de passe : coche la case.")
+                    throw InstallError(L("Tape le mot de passe du Wi-Fi (ou « Mot de passe du Mac »). Réseau sans mot de passe : coche la case.", "Type the Wi-Fi password (or \"Mac's password\"). Network without a password: tick the box."))
                 }
                 guard (8...64).contains(self.padPassword.utf8.count) else {
-                    throw InstallError("Mot de passe Wi-Fi : entre 8 et 64 caractères.")
+                    throw InstallError(L("Mot de passe Wi-Fi : entre 8 et 64 caractères.", "Wi-Fi password: 8 to 64 characters."))
                 }
             }
             guard !self.padPort.isEmpty else {
-                throw InstallError("Aucune carte trouvée : branche-la (prise UART/COM), puis « Actualiser ».")
+                throw InstallError(L("Aucune carte trouvée : branche-la (prise UART/COM), puis « Actualiser ».", "No board found: plug it in (UART/COM port), then \"Refresh\"."))
             }
             guard self.padFirmwareAvailable else {
-                throw InstallError("Cette version de l'assistant ne contient pas le programme de l'adaptateur (make_release.sh n'a pas pu le compiler).")
+                throw InstallError(L("Cette version de l'assistant ne contient pas le programme de l'adaptateur (make_release.sh n'a pas pu le compiler).", "This version of the installer does not contain the adapter firmware (make_release.sh could not build it)."))
             }
             UserDefaults.standard.set(ssid, forKey: "padSSID")
             UserDefaults.standard.set(name, forKey: "padName")
@@ -1332,14 +1376,14 @@ final class InstallerModel: ObservableObject {
             args += [PadFlasher.configOffset, sector.path]
 
             self.padProgress = 0
-            self.busyText = "Connexion à la carte..."
+            self.busyText = L("Connexion à la carte...", "Connecting to the board...")
             self.say("esptool \(args.joined(separator: " "))")
             // unbuffered: messages and errors in the order they happen
             let result = await runProcessLines(self.esptool.path, args, environment: ["PYTHONUNBUFFERED": "1"]) { line in
                 Task { @MainActor in
                     if let p = PadFlasher.progress(in: line) {
                         self.padProgress = p
-                        self.busyText = "Écriture dans la carte... \(Int(p * 100)) %"
+                        self.busyText = L("Écriture dans la carte... \(Int(p * 100)) %", "Writing to the board... \(Int(p * 100)) %")
                     } else {
                         let l = line.trimmingCharacters(in: .whitespaces)
                         if !l.isEmpty { self.say("  " + l) }
@@ -1351,7 +1395,7 @@ final class InstallerModel: ObservableObject {
                 throw InstallError(PadFlasher.explain(result.output))
             }
             self.padDone = true
-            self.say(full ? "✔︎ Adaptateur programmé (Wi-Fi « \(ssid) »)" : "✔︎ Nouveau Wi-Fi enregistré dans l'adaptateur (« \(ssid) »)")
+            self.say(full ? L("✔︎ Adaptateur programmé (Wi-Fi « \(ssid) »)", "✔︎ Adapter programmed (Wi-Fi \"\(ssid)\")") : L("✔︎ Nouveau Wi-Fi enregistré dans l'adaptateur (« \(ssid) »)", "✔︎ New Wi-Fi saved in the adapter (\"\(ssid)\")"))
 
             // the Vita uses the adapter from now on
             if !self.wifiPad {
@@ -1359,12 +1403,12 @@ final class InstallerModel: ObservableObject {
                 if !self.vitaIP.isEmpty, await self.ftp.check() == nil {
                     do {
                         try await self.writeSettings(self.ftp)
-                        self.say("La Vita passe à la manette Wi-Fi (pad=wifi)")
+                        self.say(L("La Vita passe à la manette Wi-Fi (pad=wifi)", "The Vita switches to the Wi-Fi controller (pad=wifi)"))
                     } catch {
-                        self.say("Réglage de la Vita à faire plus tard (étape « Réglages ») : \(error.localizedDescription)")
+                        self.say(L("Réglage de la Vita à faire plus tard (étape « Réglages ») : \(error.localizedDescription)", "Set the Vita later (\"Settings\" step): \(error.localizedDescription)"))
                     }
                 } else {
-                    self.say("Pense à envoyer les réglages à la Vita (étape « Réglages », manette : Wi-Fi)")
+                    self.say(L("Pense à envoyer les réglages à la Vita (étape « Réglages », manette : Wi-Fi)", "Remember to send the settings to the Vita (\"Settings\" step, controller: Wi-Fi)"))
                 }
             }
         }
@@ -1373,32 +1417,32 @@ final class InstallerModel: ObservableObject {
     // MARK: Remote play
 
     func findPublicIP() {
-        perform("Recherche de l'adresse Internet de la box") {
+        perform(L("Recherche de l'adresse Internet de la box", "Looking for the router's Internet address")) {
             var request = URLRequest(url: URL(string: "https://api.ipify.org")!)
             request.timeoutInterval = 10
             let (data, _) = try await URLSession.shared.data(for: request)
             let ip = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard ip.split(separator: ".").count == 4 else { throw InstallError("Adresse Internet introuvable") }
+            guard ip.split(separator: ".").count == 4 else { throw InstallError(L("Adresse Internet introuvable", "Internet address not found")) }
             self.publicIP = ip
             if self.remoteHost.isEmpty { self.remoteHost = ip }
-            self.say("Adresse Internet de la box : \(ip)")
+            self.say(L("Adresse Internet de la box : \(ip)", "Router's Internet address: \(ip)"))
         }
     }
 
     func installRemoteOnVita() {
-        perform("Installation du jeu à distance sur la PS Vita") {
+        perform(L("Installation du jeu à distance sur la PS Vita", "Installing remote play on the PS Vita")) {
             let ftp = self.ftp
             if let problem = await ftp.check() {
-                throw InstallError("La PS Vita ne répond pas (\(problem)). Ouvre VitaShell, appuie sur SELECT, et vérifie l'adresse \(self.vitaIP).")
+                throw InstallError(L("La PS Vita ne répond pas (\(problem)). Ouvre VitaShell, appuie sur SELECT, et vérifie l'adresse \(self.vitaIP).", "The PS Vita does not answer (\(problem)). Open VitaShell, press SELECT, and check the address \(self.vitaIP)."))
             }
             guard FileManager.default.fileExists(atPath: self.remotePlugin.path) else {
-                throw InstallError("Fichier manquant dans l'application : \(RemotePlay.pluginName)")
+                throw InstallError(L("Fichier manquant dans l'application : \(RemotePlay.pluginName)", "File missing in the application: \(RemotePlay.pluginName)"))
             }
             let host = self.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
             let port = Int(self.remotePort.trimmingCharacters(in: .whitespaces)) ?? RemotePlay.padPort
-            guard port > 0 && port < 65536 else { throw InstallError("Port invalide : \(self.remotePort)") }
+            guard port > 0 && port < 65536 else { throw InstallError(L("Port invalide : \(self.remotePort)", "Invalid port: \(self.remotePort)")) }
             guard !host.contains(" ") && !host.contains("/") else {
-                throw InstallError("Adresse invalide : mettre seulement l'adresse IP ou le nom (sans http://)")
+                throw InstallError(L("Adresse invalide : mettre seulement l'adresse IP ou le nom (sans http://)", "Invalid address: enter only the IP address or the name (without http://)"))
             }
             UserDefaults.standard.set(host, forKey: "remoteHost")
             UserDefaults.standard.set(String(port), forKey: "remotePort")
@@ -1409,7 +1453,7 @@ final class InstallerModel: ObservableObject {
 
             // 1. the Moonlight builds
             for package in chosen {
-                self.busyText = "Téléchargement de \(package.name)..."
+                self.busyText = L("Téléchargement de \(package.name)...", "Downloading \(package.name)...")
                 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
                 defer { try? FileManager.default.removeItem(at: tmp) }
@@ -1417,19 +1461,19 @@ final class InstallerModel: ObservableObject {
                 let dl = await runProcess("/usr/bin/curl", ["-s", "-S", "-L", "-f", "--max-time", "300",
                                                             "-o", vpk.path, package.vpk.absoluteString])
                 guard dl.status == 0, FileManager.default.fileExists(atPath: vpk.path) else {
-                    throw InstallError("Téléchargement de \(package.name) impossible (curl \(dl.status)) \(dl.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+                    throw InstallError(L("Téléchargement de \(package.name) impossible (curl \(dl.status)) \(dl.output.trimmingCharacters(in: .whitespacesAndNewlines))", "Cannot download \(package.name) (curl \(dl.status)) \(dl.output.trimmingCharacters(in: .whitespacesAndNewlines))"))
                 }
                 let size = (try? FileManager.default.attributesOfItem(atPath: vpk.path)[.size] as? Int) ?? 0
-                self.say("\(package.name) téléchargé (\(size / 1_000_000) Mo)")
-                self.busyText = "Envoi de \(package.name) à la Vita..."
+                self.say(L("\(package.name) téléchargé (\(size / 1_000_000) Mo)", "\(package.name) downloaded (\(size / 1_000_000) MB)"))
+                self.busyText = L("Envoi de \(package.name) à la Vita...", "Sending \(package.name) to the Vita...")
                 try await ftp.upload(vpk, to: "ux0:/data")
-                self.busyText = "Installation de \(package.name) sur la Vita (jusqu'à une minute)..."
+                self.busyText = L("Installation de \(package.name) sur la Vita (jusqu'à une minute)...", "Installing \(package.name) on the Vita (up to a minute)...")
                 let prom = await ftp.command("PROM ux0:/data/\(package.fileName)", timeout: 300)
                 _ = await ftp.command("DELE /ux0:/data/\(package.fileName)")
                 if !prom.ok {
-                    throw InstallError("VitaShell n'a pas pu installer \(package.name) (\(prom.text)).")
+                    throw InstallError(L("VitaShell n'a pas pu installer \(package.name) (\(prom.text)).", "VitaShell could not install \(package.name) (\(prom.text))."))
                 }
-                self.say("✔︎ \(package.name) installé (\(package.titleID))")
+                self.say(L("✔︎ \(package.name) installé (\(package.titleID))", "✔︎ \(package.name) installed (\(package.titleID))"))
 
                 // its stream settings
                 if let path = package.configPath {
@@ -1440,14 +1484,14 @@ final class InstallerModel: ObservableObject {
                     values["enable_remote_stream_optimization"] = "2"   // automatic: local or Internet
                     await ftp.makeDirectory("/" + dir)
                     try await ftp.uploadData(Data(IniConfig.update(current, with: values).utf8), name: name, to: dir)
-                    self.say("Réglages de \(package.name) : \(self.streamPreset.title)")
+                    self.say(L("Réglages de \(package.name) : \(self.streamPreset.title)", "\(package.name) settings: \(self.streamPreset.title)"))
                 }
             }
 
             // 2. the controller plugin, loaded in each Moonlight build only
-            self.busyText = "Installation du plugin manette pour Moonlight..."
+            self.busyText = L("Installation du plugin manette pour Moonlight...", "Installing the controller plugin for Moonlight...")
             try await ftp.upload(self.remotePlugin, to: "ur0:/tai")
-            self.say("\(RemotePlay.pluginName) copié dans ur0:tai")
+            self.say(L("\(RemotePlay.pluginName) copié dans ur0:tai", "\(RemotePlay.pluginName) copied to ur0:tai"))
             for package in RemotePlay.packages where chosen.contains(package) || package.titleID == tile {
                 let section = "*" + package.titleID
                 try await self.editTaiConfig(ftp, already: { text in
@@ -1460,7 +1504,7 @@ final class InstallerModel: ObservableObject {
                     }
                     return false
                 }, change: { RemotePlay.insert(RemotePlay.pluginLine, in: section, text: $0) },
-                   what: "Plugin manette pour \(package.name)")
+                   what: L("Plugin manette pour \(package.name)", "Controller plugin for \(package.name)"))
             }
 
             // 3. Sunshine on the Mac: let the box open its ports (UPnP)
@@ -1482,9 +1526,9 @@ final class InstallerModel: ObservableObject {
             ])
             await ftp.makeDirectory("/ux0:/data/AirVita")
             try await ftp.uploadData(Data(text.utf8), name: "config.txt", to: "ux0:/data/AirVita")
-            self.say("Réglages du jeu à distance enregistrés")
+            self.say(L("Réglages du jeu à distance enregistrés", "Remote play settings saved"))
             self.remoteDone = true
-            self.say("✔︎ Jeu à distance prêt sur la Vita (redémarre-la pour activer le plugin)")
+            self.say(L("✔︎ Jeu à distance prêt sur la Vita (redémarre-la pour activer le plugin)", "✔︎ Remote play ready on the Vita (restart it to enable the plugin)"))
         }
     }
 
@@ -1497,9 +1541,9 @@ final class InstallerModel: ObservableObject {
         let updated = IniConfig.update(current, with: ["upnp": "enabled"])
         if updated != current {
             try updated.write(to: url, atomically: true, encoding: .utf8)
-            say("Sunshine : ouverture automatique des ports activée (upnp = enabled). Redémarre Sunshine pour l'appliquer.")
+            say(L("Sunshine : ouverture automatique des ports activée (upnp = enabled). Redémarre Sunshine pour l'appliquer.", "Sunshine: automatic port opening enabled (upnp = enabled). Restart Sunshine to apply it."))
         } else {
-            say("Sunshine : ouverture automatique des ports déjà activée")
+            say(L("Sunshine : ouverture automatique des ports déjà activée", "Sunshine: automatic port opening already enabled"))
         }
     }
 
@@ -1508,7 +1552,7 @@ final class InstallerModel: ObservableObject {
         let user = sunshineUser.trimmingCharacters(in: .whitespaces)
         guard !user.isEmpty, !sunshinePassword.isEmpty,
               !user.contains(" "), !sunshinePassword.contains(" "), !sunshinePassword.contains("\n") else {
-            say("Identifiant ou mot de passe Sunshine invalide (sans espaces)")
+            say(L("Identifiant ou mot de passe Sunshine invalide (sans espaces)", "Invalid Sunshine login or password (no spaces)"))
             return
         }
         let url = RemotePlay.sunshineNetrc
@@ -1520,9 +1564,9 @@ final class InstallerModel: ObservableObject {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             sunshinePassword = ""
             sunshineLoginSaved = true
-            say("✔︎ Identifiant Sunshine enregistré : AirVita s'appairera tout seul à la maison")
+            say(L("✔︎ Identifiant Sunshine enregistré : AirVita s'appairera tout seul à la maison", "✔︎ Sunshine login saved: AirVita will pair by itself at home"))
         } catch {
-            say("Enregistrement impossible : \(error.localizedDescription)")
+            say(L("Enregistrement impossible : \(error.localizedDescription)", "Cannot save: \(error.localizedDescription)"))
         }
     }
 
@@ -1552,10 +1596,11 @@ final class InstallerModel: ObservableObject {
     }
 
     func installOnMac() {
-        perform("Installation de l'agent sur le Mac") {
+        perform(L("Installation de l'agent sur le Mac", "Installing the agent on the Mac")) {
+            Lang.writeAgentLanguage(Lang.shared.en)
             let fm = FileManager.default
             guard fm.fileExists(atPath: self.agent.path) else {
-                throw InstallError("Fichier manquant dans l'application : airvita-agent")
+                throw InstallError(L("Fichier manquant dans l'application : airvita-agent", "File missing in the application: airvita-agent"))
             }
             try fm.createDirectory(at: self.agentDir, withIntermediateDirectories: true)
             try fm.createDirectory(at: self.plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1586,26 +1631,26 @@ final class InstallerModel: ObservableObject {
             try await Task.sleep(nanoseconds: 800_000_000)
             let boot = await runProcess("/bin/launchctl", ["bootstrap", self.guiDomain, self.plistURL.path])
             if boot.status != 0 {
-                self.say("launchctl : \(boot.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+                self.say(L("launchctl : \(boot.output.trimmingCharacters(in: .whitespacesAndNewlines))", "launchctl: \(boot.output.trimmingCharacters(in: .whitespacesAndNewlines))"))
             }
             try await Task.sleep(nanoseconds: 1_000_000_000)
             await self.refreshAgentState()
             if !self.agentRunning {
-                throw InstallError("L'agent ne démarre pas. Journal : ~/Library/Logs/airvita-agent.log")
+                throw InstallError(L("L'agent ne démarre pas. Journal : ~/Library/Logs/airvita-agent.log", "The agent does not start. Log: ~/Library/Logs/airvita-agent.log"))
             }
             self.macDone = true
-            self.say("✔︎ Agent installé et démarré")
+            self.say(L("✔︎ Agent installé et démarré", "✔︎ Agent installed and started"))
         }
     }
 
     func uninstallFromMac() {
-        perform("Désinstallation de l'agent") {
+        perform(L("Désinstallation de l'agent", "Removing the agent")) {
             _ = await runProcess("/bin/launchctl", ["bootout", "\(self.guiDomain)/com.airvita.agent"])
             try? FileManager.default.removeItem(at: self.plistURL)
             try? FileManager.default.removeItem(at: self.agentDir.appendingPathComponent("airvita-agent"))
             await self.refreshAgentState()
             self.macDone = false
-            self.say("Agent désinstallé (apps.txt et autorisations gardés)")
+            self.say(L("Agent désinstallé (apps.txt et autorisations gardés)", "Agent removed (apps.txt and approvals kept)"))
         }
     }
 
@@ -1677,16 +1722,16 @@ final class InstallerModel: ObservableObject {
         for app in favorites + installedApps { byPath[app.path] = app }
         let chosen = paths.compactMap { byPath[$0] }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        var text = "# Applications que la PS Vita peut ouvrir et fermer (choisies avec l'assistant AirVita).\n"
-        text += "# Une par ligne : chemin|nom affiché sur la Vita. \(InstallerModel.maxFavorites) au maximum.\n"
+        var text = L("# Applications que la PS Vita peut ouvrir et fermer (choisies avec l'assistant AirVita).\n", "# Applications the PS Vita can open and quit (chosen with the AirVita installer).\n")
+        text += L("# Une par ligne : chemin|nom affiché sur la Vita. \(InstallerModel.maxFavorites) au maximum.\n", "# One per line: path|name shown on the Vita. \(InstallerModel.maxFavorites) at most.\n")
         for app in chosen.prefix(InstallerModel.maxFavorites) { text += "\(app.path)|\(app.name)\n" }
         do {
             try FileManager.default.createDirectory(at: agentDir, withIntermediateDirectories: true)
             try text.write(to: appsFile, atomically: true, encoding: .utf8)
             favorites = Array(chosen.prefix(InstallerModel.maxFavorites))
-            say("\(favorites.count) application(s) favorite(s) enregistrée(s)")
+            say(L("\(favorites.count) application(s) favorite(s) enregistrée(s)", "\(favorites.count) favorite application(s) saved"))
         } catch {
-            errorText = "Impossible d'enregistrer la liste : \(error.localizedDescription)"
+            errorText = L("Impossible d'enregistrer la liste : \(error.localizedDescription)", "Cannot save the list: \(error.localizedDescription)")
         }
     }
 }
@@ -1695,9 +1740,14 @@ final class InstallerModel: ObservableObject {
 
 struct ContentView: View {
     @EnvironmentObject var model: InstallerModel
+    @ObservedObject private var lang = Lang.shared
     @State private var showLog = false
 
     var body: some View {
+        content.id(lang.code)   /* rebuild every text when the language changes */
+    }
+
+    var content: some View {
         HStack(spacing: 0) {
             sidebar
             Divider()
@@ -1737,6 +1787,13 @@ struct ContentView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
+            Picker("", selection: $lang.en) {
+                Text("Français").tag(false)
+                Text("English").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .help(L("Langue de l'assistant, d'AirVita et de l'agent", "Language of the installer, AirVita and the agent"))
         }
         .padding(16)
         .frame(width: 190)
@@ -1776,7 +1833,7 @@ struct ContentView: View {
                 Label(e, systemImage: "exclamationmark.triangle.fill").foregroundColor(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            DisclosureGroup("Détails", isExpanded: $showLog) {
+            DisclosureGroup(L("Détails", "Details"), isExpanded: $showLog) {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2) {
@@ -1801,7 +1858,7 @@ struct NextButton: View {
     @EnvironmentObject var model: InstallerModel
     let to: Step
     var body: some View {
-        Button("Continuer") { model.step = to }
+        Button(L("Continuer", "Continue")) { model.step = to }
             .keyboardShortcut(.defaultAction)
             .disabled(model.busy)
     }
@@ -1809,19 +1866,19 @@ struct NextButton: View {
 
 struct WelcomePage: View {
     var body: some View {
-        Text("Bienvenue !").font(.largeTitle.bold())
-        Text("Cet assistant installe AirVita : ta PS Vita devient un écran pour ton Mac (recopie d'écran AirPlay, avec le son) et une manette pour tes jeux.")
+        LT("Bienvenue !", "Welcome!").font(.largeTitle.bold())
+        LT("Cet assistant installe AirVita : ta PS Vita devient un écran pour ton Mac (recopie d'écran AirPlay, avec le son) et une manette pour tes jeux.", "This installer sets up AirVita: your PS Vita becomes a screen for your Mac (AirPlay screen mirroring, with sound) and a controller for your games.")
             .fixedSize(horizontal: false, vertical: true)
-        GroupBox("Il te faut") {
+        GroupBox(L("Il te faut", "You need")) {
             VStack(alignment: .leading, spacing: 6) {
-                Label("Une PS Vita avec HENkaku ou Enso (firmware 3.60 à 3.74) et VitaShell", systemImage: "gamecontroller")
-                Label("La Vita et le Mac sur le même réseau Wi-Fi", systemImage: "wifi")
-                Label("Environ 5 minutes", systemImage: "clock")
+                Label(L("Une PS Vita avec HENkaku ou Enso (firmware 3.60 à 3.74) et VitaShell", "A PS Vita with HENkaku or Enso (firmware 3.60 to 3.74) and VitaShell"), systemImage: "gamecontroller")
+                Label(L("La Vita et le Mac sur le même réseau Wi-Fi", "The Vita and the Mac on the same Wi-Fi network"), systemImage: "wifi")
+                Label(L("Environ 5 minutes", "About 5 minutes"), systemImage: "clock")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
-        Text("Rien n'est effacé sur ta Vita : une copie de sauvegarde de sa configuration est gardée.")
+        LT("Rien n'est effacé sur ta Vita : une copie de sauvegarde de sa configuration est gardée.", "Nothing is erased on your Vita: a backup of its configuration is kept.")
             .foregroundColor(.secondary)
         NextButton(to: .vita)
     }
@@ -1831,32 +1888,32 @@ struct VitaPage: View {
     @EnvironmentObject var model: InstallerModel
 
     var body: some View {
-        Text("Installer sur la PS Vita").font(.largeTitle.bold())
-        GroupBox("1. Sur la Vita") {
+        LT("Installer sur la PS Vita", "Install on the PS Vita").font(.largeTitle.bold())
+        GroupBox(L("1. Sur la Vita", "1. On the Vita")) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("• Ouvre **VitaShell**.")
-                Text("• Appuie sur **SELECT** : une fenêtre « FTP » s'affiche avec une adresse (par exemple 192.168.1.23:1337).")
-                Text("• Laisse cette fenêtre ouverte pendant l'installation, et la Vita allumée.")
+                LT("• Ouvre **VitaShell**.", "• Open **VitaShell**.")
+                LT("• Appuie sur **SELECT** : une fenêtre « FTP » s'affiche avec une adresse (par exemple 192.168.1.23:1337).", "• Press **SELECT**: an \"FTP\" window shows an address (for example 192.168.1.23:1337).")
+                LT("• Laisse cette fenêtre ouverte pendant l'installation, et la Vita allumée.", "• Leave this window open during the installation, and the Vita on.")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
-        GroupBox("2. Trouver la Vita") {
+        GroupBox(L("2. Trouver la Vita", "2. Find the Vita")) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Button("Rechercher automatiquement") { model.scan() }
+                    Button(L("Rechercher automatiquement", "Search automatically")) { model.scan() }
                         .disabled(model.busy)
                     if let p = model.scanProgress {
                         ProgressView(value: p).frame(width: 140)
                     }
                 }
                 HStack {
-                    Text("ou adresse affichée par VitaShell :")
+                    LT("ou adresse affichée par VitaShell :", "or address shown by VitaShell:")
                     TextField("192.168.1.23", text: $model.vitaIP)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 150)
                         .onSubmit { Task { await model.checkVita() } }
-                    Button("Tester") { Task { await model.checkVita() } }
+                    Button(L("Tester", "Test")) { Task { await model.checkVita() } }
                         .disabled(model.busy || model.vitaIP.isEmpty)
                     if let ok = model.vitaReachable {
                         Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -1864,7 +1921,7 @@ struct VitaPage: View {
                     }
                 }
                 if model.foundVitas.count > 1 {
-                    Picker("Plusieurs Vita trouvées :", selection: $model.vitaIP) {
+                    Picker(L("Plusieurs Vita trouvées :", "Several Vitas found:"), selection: $model.vitaIP) {
                         ForEach(model.foundVitas, id: \.self) { Text($0).tag($0) }
                     }
                     .frame(width: 320)
@@ -1873,12 +1930,12 @@ struct VitaPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
-        GroupBox("3. Installer") {
+        GroupBox(L("3. Installer", "3. Install")) {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("Installer aussi le plugin manette Bluetooth", isOn: $model.installBluetoothPlugin)
-                Text("Inutile si tu utilises l'adaptateur Wi-Fi AirVita Pad.")
+                Toggle(L("Installer aussi le plugin manette Bluetooth", "Also install the Bluetooth controller plugin"), isOn: $model.installBluetoothPlugin)
+                LT("Inutile si tu utilises l'adaptateur Wi-Fi AirVita Pad.", "Not needed if you use the AirVita Pad Wi-Fi adapter.")
                     .font(.caption).foregroundColor(.secondary)
-                Button(model.vitaDone ? "Réinstaller sur la Vita" : "Installer sur la Vita") { model.installOnVita() }
+                Button(model.vitaDone ? L("Réinstaller sur la Vita", "Reinstall on the Vita") : L("Installer sur la Vita", "Install on the Vita")) { model.installOnVita() }
                     .disabled(model.busy || model.vitaIP.isEmpty)
                     .controlSize(.large)
             }
@@ -1886,7 +1943,7 @@ struct VitaPage: View {
             .padding(4)
         }
         if model.vitaDone {
-            Label("C'est installé. Ne redémarre pas encore la Vita, termine d'abord l'étape Mac.", systemImage: "checkmark.circle.fill")
+            Label(L("C'est installé. Ne redémarre pas encore la Vita, termine d'abord l'étape Mac.", "It is installed. Do not restart the Vita yet, finish the Mac step first."), systemImage: "checkmark.circle.fill")
                 .foregroundColor(.green)
             NextButton(to: .mac)
         }
@@ -1897,51 +1954,51 @@ struct MacPage: View {
     @EnvironmentObject var model: InstallerModel
 
     var body: some View {
-        Text("Installer sur le Mac").font(.largeTitle.bold())
-        Text("Un petit programme, l'agent AirVita, tourne discrètement sur le Mac. Il permet à la Vita de lancer la recopie d'écran, d'ouvrir et de fermer des applications, et de les mettre en plein écran.")
+        LT("Installer sur le Mac", "Install on the Mac").font(.largeTitle.bold())
+        LT("Un petit programme, l'agent AirVita, tourne discrètement sur le Mac. Il permet à la Vita de lancer la recopie d'écran, d'ouvrir et de fermer des applications, et de les mettre en plein écran.", "A small program, the AirVita agent, runs quietly on the Mac. It lets the Vita start screen mirroring, open and quit applications, and put them full screen.")
             .fixedSize(horizontal: false, vertical: true)
-        GroupBox("1. Installer l'agent") {
+        GroupBox(L("1. Installer l'agent", "1. Install the agent")) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Button(model.macDone ? "Réinstaller l'agent" : "Installer l'agent") { model.installOnMac() }
+                    Button(model.macDone ? L("Réinstaller l'agent", "Reinstall the agent") : L("Installer l'agent", "Install the agent")) { model.installOnMac() }
                         .disabled(model.busy)
                         .controlSize(.large)
                     Image(systemName: model.agentRunning ? "checkmark.circle.fill" : "circle.dashed")
                         .foregroundColor(model.agentRunning ? .green : .secondary)
-                    Text(model.agentRunning ? "L'agent tourne" : "Pas encore installé")
+                    Text(model.agentRunning ? L("L'agent tourne", "The agent is running") : L("Pas encore installé", "Not installed yet"))
                         .foregroundColor(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
-        GroupBox("2. Autoriser l'agent") {
+        GroupBox(L("2. Autoriser l'agent", "2. Allow the agent")) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("macOS demande ton accord pour que l'agent puisse piloter les fenêtres et la recopie d'écran.")
+                LT("macOS demande ton accord pour que l'agent puisse piloter les fenêtres et la recopie d'écran.", "macOS asks for your permission so the agent can control windows and screen mirroring.")
                     .fixedSize(horizontal: false, vertical: true)
-                Text("• Clique sur le bouton ci-dessous, puis sur **+**, et choisis **airvita-agent** (bouton « Afficher dans le Finder » pour le trouver). Active l'interrupteur.")
+                LT("• Clique sur le bouton ci-dessous, puis sur **+**, et choisis **airvita-agent** (bouton « Afficher dans le Finder » pour le trouver). Active l'interrupteur.", "• Click the button below, then **+**, and choose **airvita-agent** (\"Show in Finder\" button to find it). Turn the switch on.")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Button("Ouvrir Confidentialité > Accessibilité") { model.openAccessibilitySettings() }
-                    Button("Afficher l'agent dans le Finder") { model.revealAgentInFinder() }
+                    Button(L("Ouvrir Confidentialité > Accessibilité", "Open Privacy > Accessibility")) { model.openAccessibilitySettings() }
+                    Button(L("Afficher l'agent dans le Finder", "Show the agent in the Finder")) { model.revealAgentInFinder() }
                         .disabled(!model.macDone)
                 }
-                Text("La première fois que la Vita se connecte, le Mac affiche aussi une fenêtre « AirVita » : clique sur Autoriser.")
+                LT("La première fois que la Vita se connecte, le Mac affiche aussi une fenêtre « AirVita » : clique sur Autoriser.", "The first time the Vita connects, the Mac also shows an \"AirVita\" window: click Allow.")
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
-        GroupBox("Applications favorites") {
+        GroupBox(L("Applications favorites", "Favorite applications")) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Les applications que la Vita peut ouvrir en un toucher.")
+                    LT("Les applications que la Vita peut ouvrir en un toucher.", "The applications the Vita can open with one touch.")
                     Spacer()
-                    Button("Choisir les applications…") { model.openAppPicker() }
+                    Button(L("Choisir les applications…", "Choose the applications…")) { model.openAppPicker() }
                 }
                 if model.favorites.isEmpty {
-                    Text("Aucune application choisie pour l'instant.").font(.caption).foregroundColor(.secondary)
+                    LT("Aucune application choisie pour l'instant.", "No application chosen yet.").font(.caption).foregroundColor(.secondary)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
@@ -1964,7 +2021,7 @@ struct MacPage: View {
         HStack {
             if model.macDone { NextButton(to: .settings) }
             Spacer()
-            Button("Désinstaller l'agent") { model.uninstallFromMac() }
+            Button(L("Désinstaller l'agent", "Remove the agent")) { model.uninstallFromMac() }
                 .disabled(model.busy || !model.macDone)
         }
     }
@@ -2017,19 +2074,19 @@ struct AppPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Applications que la Vita peut ouvrir").font(.title2.bold())
-            Text("Clique sur les applications à afficher sur la Vita (\(InstallerModel.maxFavorites) au maximum). Clique à nouveau pour les retirer.")
+            LT("Applications que la Vita peut ouvrir", "Applications the Vita can open").font(.title2.bold())
+            LT("Clique sur les applications à afficher sur la Vita (\(InstallerModel.maxFavorites) au maximum). Clique à nouveau pour les retirer.", "Click the applications to show on the Vita (\(InstallerModel.maxFavorites) at most). Click again to remove them.")
                 .foregroundColor(.secondary)
             HStack {
-                TextField("Rechercher", text: $search)
+                TextField(L("Rechercher", "Search"), text: $search)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 240)
                 Spacer()
-                Text("\(selection.count) / \(InstallerModel.maxFavorites) choisies")
+                LT("\(selection.count) / \(InstallerModel.maxFavorites) choisies", "\(selection.count) / \(InstallerModel.maxFavorites) chosen")
                     .foregroundColor(selection.count >= InstallerModel.maxFavorites ? .orange : .secondary)
             }
             if model.installedApps.isEmpty {
-                ProgressView("Recherche des applications installées…")
+                ProgressView(L("Recherche des applications installées…", "Looking for installed applications…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -2044,12 +2101,12 @@ struct AppPickerView: View {
                 }
             }
             HStack {
-                Button("Tout retirer") { selection.removeAll() }
+                Button(L("Tout retirer", "Remove all")) { selection.removeAll() }
                     .disabled(selection.isEmpty)
                 Spacer()
-                Button("Annuler") { dismiss() }
+                Button(L("Annuler", "Cancel")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Enregistrer") {
+                Button(L("Enregistrer", "Save")) {
                     model.saveFavorites(selection)
                     dismiss()
                 }
@@ -2085,22 +2142,22 @@ struct SettingsPage: View {
     @EnvironmentObject var model: InstallerModel
 
     var body: some View {
-        Text("Réglages").font(.largeTitle.bold())
+        LT("Réglages", "Settings").font(.largeTitle.bold())
         Form {
-            TextField("Nom de l'écran sur le Mac", text: $model.screenName)
-            Toggle("Jouer le son du Mac sur la Vita", isOn: $model.sound)
-            Picker("Manette", selection: $model.wifiPad) {
+            TextField(L("Nom de l'écran sur le Mac", "Screen name on the Mac"), text: $model.screenName)
+            Toggle(L("Jouer le son du Mac sur la Vita", "Play the Mac's sound on the Vita"), isOn: $model.sound)
+            Picker(L("Manette", "Controller"), selection: $model.wifiPad) {
                 Text("Bluetooth").tag(false)
-                Text("Wi-Fi (adaptateur AirVita Pad)").tag(true)
+                LT("Wi-Fi (adaptateur AirVita Pad)", "Wi-Fi (AirVita Pad adapter)").tag(true)
             }
-            Toggle("Lancer la recopie automatiquement à l'ouverture d'AirVita", isOn: $model.autoMirror)
+            Toggle(L("Lancer la recopie automatiquement à l'ouverture d'AirVita", "Start mirroring automatically when AirVita opens"), isOn: $model.autoMirror)
         }
         .frame(maxWidth: 520)
-        Text("Ces réglages sont envoyés à la Vita pendant l'installation. Pour les changer plus tard, ouvre VitaShell, appuie sur SELECT, puis :")
+        LT("Ces réglages sont envoyés à la Vita pendant l'installation. Pour les changer plus tard, ouvre VitaShell, appuie sur SELECT, puis :", "These settings are sent to the Vita during the installation. To change them later, open VitaShell, press SELECT, then:")
             .foregroundColor(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         HStack {
-            Button("Envoyer les réglages à la Vita") { model.saveSettingsOnly() }
+            Button(L("Envoyer les réglages à la Vita", "Send the settings to the Vita")) { model.saveSettingsOnly() }
                 .disabled(model.busy || model.vitaIP.isEmpty)
             NextButton(to: .pad)
         }
@@ -2112,41 +2169,41 @@ struct PadPage: View {
     @State private var showPassword = false
 
     var body: some View {
-        Text("Adaptateur manette Wi-Fi (facultatif)").font(.largeTitle.bold())
-        Text("Une petite carte **ESP32-S3** branchée au Mac, que le Mac prend pour une manette PS4 filaire ; la Vita lui envoie ses touches par le Wi-Fi. L'assistant écrit le programme et ton Wi-Fi dans la carte : rien d'autre à installer.")
+        LT("Adaptateur manette Wi-Fi (facultatif)", "Wi-Fi controller adapter (optional)").font(.largeTitle.bold())
+        LT("Une petite carte **ESP32-S3** branchée au Mac, que le Mac prend pour une manette PS4 filaire ; la Vita lui envoie ses touches par le Wi-Fi. L'assistant écrit le programme et ton Wi-Fi dans la carte : rien d'autre à installer.", "A small **ESP32-S3** board plugged into the Mac, which the Mac sees as a wired PS4 controller; the Vita sends it its buttons over Wi-Fi. The installer writes the firmware and your Wi-Fi into the board: nothing else to install.")
             .fixedSize(horizontal: false, vertical: true)
 
         if !model.padFirmwareAvailable {
-            Label("Cette version de l'assistant ne contient pas le programme de l'adaptateur. Recompile-la avec make_release.sh (elle télécharge arduino-cli au besoin).",
+            Label(L("Cette version de l'assistant ne contient pas le programme de l'adaptateur. Recompile-la avec make_release.sh (elle télécharge arduino-cli au besoin).", "This version of the installer does not contain the adapter firmware. Rebuild it with make_release.sh (it downloads arduino-cli if needed)."),
                   systemImage: "exclamationmark.triangle")
                 .foregroundColor(.orange)
                 .fixedSize(horizontal: false, vertical: true)
         }
 
-        GroupBox("1. Brancher la carte au Mac") {
+        GroupBox(L("1. Brancher la carte au Mac", "1. Plug the board into the Mac")) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("ESP32-S3-DevKitC (deux prises) : prise **UART** (ou COM). Carte à une seule prise (ESP32-S3-Zero, XIAO…) : maintiens **BOOT** en la branchant, puis relâche ; après la programmation, débranche-la et rebranche-la.")
+                LT("ESP32-S3-DevKitC (deux prises) : prise **UART** (ou COM). Carte à une seule prise (ESP32-S3-Zero, XIAO…) : maintiens **BOOT** en la branchant, puis relâche ; après la programmation, débranche-la et rebranche-la.", "ESP32-S3-DevKitC (two ports): **UART** port (or COM). Board with a single port (ESP32-S3-Zero, XIAO…): hold **BOOT** while plugging it in, then release; after programming, unplug it and plug it in again.")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Picker("Port :", selection: $model.padPort) {
-                        if model.padPorts.isEmpty { Text("aucune carte trouvée").tag("") }
+                    Picker(L("Port :", "Port:"), selection: $model.padPort) {
+                        if model.padPorts.isEmpty { LT("aucune carte trouvée", "no board found").tag("") }
                         ForEach(model.padPorts, id: \.self) { Text($0.replacingOccurrences(of: "/dev/cu.", with: "")).tag($0) }
                     }
                     .frame(maxWidth: 360)
-                    Button("Actualiser") { model.refreshPadPorts() }
+                    Button(L("Actualiser", "Refresh")) { model.refreshPadPorts() }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
 
-        GroupBox("2. Wi-Fi de l'adaptateur (2,4 GHz, le même que la Vita)") {
+        GroupBox(L("2. Wi-Fi de l'adaptateur (2,4 GHz, le même que la Vita)", "2. Adapter Wi-Fi (2.4 GHz, the same as the Vita)")) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Réseaux autour du Mac").bold()
+                    LT("Réseaux autour du Mac", "Networks around the Mac").bold()
                     Spacer()
                     if model.wifiScanning { ProgressView().controlSize(.small) }
-                    Button("Rechercher") { model.scanWifi() }
+                    Button(L("Rechercher", "Search")) { model.scanWifi() }
                         .disabled(model.wifiScanning)
                 }
                 if !model.wifiNetworks.isEmpty {
@@ -2167,41 +2224,41 @@ struct PadPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
-                    TextField("nom du Wi-Fi", text: $model.padSSID)
+                    TextField(L("nom du Wi-Fi", "Wi-Fi name"), text: $model.padSSID)
                         .textFieldStyle(.roundedBorder).frame(width: 220)
                     HStack(spacing: 4) {
                         if showPassword {
-                            TextField("mot de passe", text: $model.padPassword)
+                            TextField(L("mot de passe", "password"), text: $model.padPassword)
                                 .textFieldStyle(.roundedBorder)
                         } else {
-                            SecureField("mot de passe", text: $model.padPassword)
+                            SecureField(L("mot de passe", "password"), text: $model.padPassword)
                                 .textFieldStyle(.roundedBorder)
                         }
                         Button { showPassword.toggle() } label: {
                             Image(systemName: showPassword ? "eye.slash" : "eye")
                         }
                         .buttonStyle(.borderless)
-                        .help(showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe en clair")
+                        .help(showPassword ? L("Masquer le mot de passe", "Hide the password") : L("Afficher le mot de passe en clair", "Show the password"))
                     }
                     .frame(width: 250)
-                    Button("Mot de passe du Mac") { model.fillWifiPassword() }
-                        .help("Reprend le mot de passe enregistré sur ce Mac pour ce Wi-Fi (macOS demande ton mot de passe de session)")
+                    Button(L("Mot de passe du Mac", "Mac's password")) { model.fillWifiPassword() }
+                        .help(L("Reprend le mot de passe enregistré sur ce Mac pour ce Wi-Fi (macOS demande ton mot de passe de session)", "Takes the password saved on this Mac for this Wi-Fi (macOS asks for your login password)"))
                         .disabled(model.busy || model.padSSID.isEmpty)
                 }
                 if let net = model.wifiNetworks.first(where: { $0.ssid == model.padSSID }), !net.has24GHz {
-                    Label("« \(net.ssid) » n'est visible qu'en 5 GHz : la carte (comme la Vita) ne s'y connectera pas. Choisis le réseau 2,4 GHz de la box.",
+                    Label(L("« \(net.ssid) » n'est visible qu'en 5 GHz : la carte (comme la Vita) ne s'y connectera pas. Choisis le réseau 2,4 GHz de la box.", "\"\(net.ssid)\" is only visible on 5 GHz: the board (like the Vita) will not connect to it. Choose the router's 2.4 GHz network."),
                           systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundColor(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
-                    Text("Nom affiché sur la Vita :")
+                    LT("Nom affiché sur la Vita :", "Name shown on the Vita:")
                     TextField("AirVita Pad", text: $model.padName)
                         .textFieldStyle(.roundedBorder).frame(width: 200)
                 }
-                Toggle("Réseau sans mot de passe", isOn: $model.padOpenNetwork)
+                Toggle(L("Réseau sans mot de passe", "Network without a password"), isOn: $model.padOpenNetwork)
                     .font(.caption)
-                Text("Le mot de passe est écrit dans la carte ; l'assistant ne l'enregistre pas sur le Mac.")
+                LT("Le mot de passe est écrit dans la carte ; l'assistant ne l'enregistre pas sur le Mac.", "The password is written into the board; the installer does not save it on the Mac.")
                     .font(.caption).foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2209,40 +2266,40 @@ struct PadPage: View {
         }
 
         HStack(spacing: 12) {
-            Button("Programmer l'adaptateur") { model.flashPad(full: true) }
+            Button(L("Programmer l'adaptateur", "Program the adapter")) { model.flashPad(full: true) }
                 .controlSize(.large)
                 .disabled(model.busy || !model.padFirmwareAvailable)
-            Button("Changer seulement le Wi-Fi") { model.flashPad(full: false) }
+            Button(L("Changer seulement le Wi-Fi", "Change the Wi-Fi only")) { model.flashPad(full: false) }
                 .disabled(model.busy || !model.padFirmwareAvailable)
             if let p = model.padProgress {
                 ProgressView(value: p).frame(width: 160)
             }
         }
 
-        GroupBox("3. Ensuite") {
+        GroupBox(L("3. Ensuite", "3. Then")) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("1. Débranche la prise UART et branche la prise **USB** de la carte au Mac (carte à une seule prise : appuie sur RESET). Le Mac voit une « Wireless Controller ».")
-                Text("2. Sur la Vita, la manette passe en Wi-Fi (l'assistant le règle si la Vita est joignable). Le voyant de la carte devient vert quand la Vita envoie ses touches.")
-                Text("Voyant : rouge clignotant lent = Wi-Fi introuvable (nom, 5 GHz seulement) · rouge clignotant rapide = mot de passe refusé · rouge fixe = connexion en cours · bleu = prête · violet = pas reconnue par le Mac · vert = la Vita joue.")
+                LT("1. Débranche la prise UART et branche la prise **USB** de la carte au Mac (carte à une seule prise : appuie sur RESET). Le Mac voit une « Wireless Controller ».", "1. Unplug the UART port and plug the board's **USB** port into the Mac (single-port board: press RESET). The Mac sees a \"Wireless Controller\".")
+                LT("2. Sur la Vita, la manette passe en Wi-Fi (l'assistant le règle si la Vita est joignable). Le voyant de la carte devient vert quand la Vita envoie ses touches.", "2. On the Vita, the controller switches to Wi-Fi (the installer sets it if the Vita can be reached). The board's LED turns green when the Vita sends its buttons.")
+                LT("Voyant : rouge clignotant lent = Wi-Fi introuvable (nom, 5 GHz seulement) · rouge clignotant rapide = mot de passe refusé · rouge fixe = connexion en cours · bleu = prête · violet = pas reconnue par le Mac · vert = la Vita joue.", "LED: slow red blink = Wi-Fi not found (name, 5 GHz only) · fast red blink = password refused · steady red = connecting · blue = ready · purple = not seen by the Mac · green = the Vita is playing.")
                     .font(.caption).foregroundColor(.secondary)
-                Text("Rouge clignotant rapide alors que le mot de passe est bon, avec une box Wi-Fi 7 (Freebox Ultra…) : désactive le Wi-Fi 7 (802.11be) dans les réglages de la box.")
+                LT("Rouge clignotant rapide alors que le mot de passe est bon, avec une box Wi-Fi 7 (Freebox Ultra…) : désactive le Wi-Fi 7 (802.11be) dans les réglages de la box.", "Fast red blink although the password is right, with a Wi-Fi 7 router (Freebox Ultra…): turn Wi-Fi 7 (802.11be) off in the router's settings.")
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Changer de box plus tard : « Changer seulement le Wi-Fi » (la Vita reste associée).")
+                LT("Changer de box plus tard : « Changer seulement le Wi-Fi » (la Vita reste associée).", "New router later: \"Change the Wi-Fi only\" (the Vita stays paired).")
                     .font(.caption).foregroundColor(.secondary)
                 HStack {
-                    Button("Vérifier l'adaptateur sur le Wi-Fi") { model.checkPadOnNetwork() }
+                    Button(L("Vérifier l'adaptateur sur le Wi-Fi", "Check the adapter on the Wi-Fi")) { model.checkPadOnNetwork() }
                         .disabled(model.busy)
                     if let found = model.padFound {
                         Label(found, systemImage: "checkmark.circle.fill").foregroundColor(.green)
                     }
                 }
-                Text("Cherche la carte comme le fait la Vita, puis donne son adresse à la Vita (VitaShell ouvert, bouton SELECT).")
+                LT("Cherche la carte comme le fait la Vita, puis donne son adresse à la Vita (VitaShell ouvert, bouton SELECT).", "Looks for the board the way the Vita does, then gives its address to the Vita (VitaShell open, SELECT button).")
                     .font(.caption).foregroundColor(.secondary)
                 HStack {
-                    Button("Journal de la carte") { model.readPadLog() }
+                    Button(L("Journal de la carte", "Board log")) { model.readPadLog() }
                         .disabled(model.busy || model.padPort.isEmpty)
-                    Text("par la prise UART (la prise USB peut rester branchée). Carte à une seule prise (ESP32-S3-Zero, XIAO…) : pas de journal, utilise « Vérifier l'adaptateur sur le Wi-Fi ».")
+                    LT("par la prise UART (la prise USB peut rester branchée). Carte à une seule prise (ESP32-S3-Zero, XIAO…) : pas de journal, utilise « Vérifier l'adaptateur sur le Wi-Fi ».", "through the UART port (the USB port can stay plugged in). Single-port board (ESP32-S3-Zero, XIAO…): no log, use \"Check the adapter on the Wi-Fi\".")
                         .font(.caption).foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2258,7 +2315,7 @@ struct PadPage: View {
 
         HStack {
             NextButton(to: .remote)
-            Text("Tu peux passer cette étape si tu utilises la manette Bluetooth.").foregroundColor(.secondary)
+            LT("Tu peux passer cette étape si tu utilises la manette Bluetooth.", "You can skip this step if you use the Bluetooth controller.").foregroundColor(.secondary)
         }
         .onAppear {
             model.refreshPadPorts()
@@ -2282,11 +2339,11 @@ struct WifiRow: View {
                 Text(net.ssid)
                     .foregroundColor(net.has24GHz ? .primary : .secondary)
                 if net.current {
-                    Text("ce Mac").font(.caption2).padding(.horizontal, 6).padding(.vertical, 1)
+                    LT("ce Mac", "this Mac").font(.caption2).padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Capsule().fill(Color.accentColor.opacity(0.2)))
                 }
                 Spacer()
-                Text(net.has24GHz ? "2,4 GHz" : "5 GHz seulement")
+                Text(net.has24GHz ? L("2,4 GHz", "2.4 GHz") : L("5 GHz seulement", "5 GHz only"))
                     .font(.caption).foregroundColor(net.has24GHz ? .secondary : .orange)
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
@@ -2302,36 +2359,36 @@ struct RemotePage: View {
     @State private var sunshineInstalled = RemotePlay.sunshineInstalled
 
     var body: some View {
-        Text("Jouer à distance (facultatif)").font(.largeTitle.bold())
-        Text("Pour jouer aux jeux du Mac, à la maison ou ailleurs (4G, autre Wi-Fi). L'image vient de **Sunshine** sur le Mac ; AirVita la reçoit lui-même (tuile « Jouer à distance »), l'application Moonlight reste disponible en secours. Les boutons passent par la manette Bluetooth à la maison, ou par l'adaptateur **AirVita Pad** (ESP32-S3) branché au Mac.")
+        LT("Jouer à distance (facultatif)", "Remote play (optional)").font(.largeTitle.bold())
+        LT("Pour jouer aux jeux du Mac, à la maison ou ailleurs (4G, autre Wi-Fi). L'image vient de **Sunshine** sur le Mac ; AirVita la reçoit lui-même (tuile « Jouer à distance »), l'application Moonlight reste disponible en secours. Les boutons passent par la manette Bluetooth à la maison, ou par l'adaptateur **AirVita Pad** (ESP32-S3) branché au Mac.", "To play the Mac's games, at home or elsewhere (4G, another Wi-Fi). The picture comes from **Sunshine** on the Mac; AirVita receives it itself (\"Remote play\" tile), the Moonlight app stays available as a fallback. The buttons go through the Bluetooth controller at home, or through the **AirVita Pad** adapter (ESP32-S3) plugged into the Mac.")
             .fixedSize(horizontal: false, vertical: true)
 
-        GroupBox("1. Sunshine sur le Mac") {
+        GroupBox(L("1. Sunshine sur le Mac", "1. Sunshine on the Mac")) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Image(systemName: sunshineInstalled ? "checkmark.circle.fill" : "circle.dashed")
                         .foregroundColor(sunshineInstalled ? .green : .secondary)
-                    Text(sunshineInstalled ? "Sunshine est installé" : "Sunshine n'est pas installé")
+                    Text(sunshineInstalled ? L("Sunshine est installé", "Sunshine is installed") : L("Sunshine n'est pas installé", "Sunshine is not installed"))
                     Spacer()
-                    Button("Télécharger Sunshine") { model.openSunshineDownload() }
-                    Button("Ouvrir Sunshine") { model.openSunshine() }
+                    Button(L("Télécharger Sunshine", "Download Sunshine")) { model.openSunshineDownload() }
+                    Button(L("Ouvrir Sunshine", "Open Sunshine")) { model.openSunshine() }
                         .disabled(!sunshineInstalled)
                 }
-                Text("Prends le fichier « macOS » qui correspond à ton Mac (arm64 = Apple Silicon, x86_64 = Intel), installe-le, puis ouvre-le : il demande d'autoriser l'enregistrement de l'écran et l'accessibilité. Dans sa page de réglages (navigateur), crée un identifiant et un mot de passe.")
+                LT("Prends le fichier « macOS » qui correspond à ton Mac (arm64 = Apple Silicon, x86_64 = Intel), installe-le, puis ouvre-le : il demande d'autoriser l'enregistrement de l'écran et l'accessibilité. Dans sa page de réglages (navigateur), crée un identifiant et un mot de passe.", "Take the \"macOS\" file that matches your Mac (arm64 = Apple Silicon, x86_64 = Intel), install it, then open it: it asks to allow screen recording and accessibility. In its settings page (browser), create a login and a password.")
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Vérifier à nouveau") { sunshineInstalled = RemotePlay.sunshineInstalled }
+                Button(L("Vérifier à nouveau", "Check again")) { sunshineInstalled = RemotePlay.sunshineInstalled }
                     .controlSize(.small)
                 Divider()
-                Text("Identifiant de la page de réglages de Sunshine : AirVita l'utilise pour taper tout seul le code d'appairage de la Vita (il reste sur ce Mac).")
+                LT("Identifiant de la page de réglages de Sunshine : AirVita l'utilise pour taper tout seul le code d'appairage de la Vita (il reste sur ce Mac).", "Login of the Sunshine settings page: AirVita uses it to type the Vita's pairing code by itself (it stays on this Mac).")
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    TextField("identifiant", text: $model.sunshineUser)
+                    TextField(L("identifiant", "login"), text: $model.sunshineUser)
                         .textFieldStyle(.roundedBorder).frame(width: 160)
-                    SecureField("mot de passe", text: $model.sunshinePassword)
+                    SecureField(L("mot de passe", "password"), text: $model.sunshinePassword)
                         .textFieldStyle(.roundedBorder).frame(width: 160)
-                    Button("Enregistrer") { model.saveSunshineLogin() }
+                    Button(L("Enregistrer", "Save")) { model.saveSunshineLogin() }
                     if model.sunshineLoginSaved {
                         Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
                     }
@@ -2341,22 +2398,22 @@ struct RemotePage: View {
             .padding(4)
         }
 
-        GroupBox("2. Adresse de la maison vue depuis Internet") {
+        GroupBox(L("2. Adresse de la maison vue depuis Internet", "2. Home address seen from the Internet")) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    TextField("adresse IP de la box ou nom (ex. maison.ddns.net)", text: $model.remoteHost)
+                    TextField(L("adresse IP de la box ou nom (ex. maison.ddns.net)", "router IP address or name (e.g. home.ddns.net)"), text: $model.remoteHost)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 300)
-                    Button("Trouver l'adresse de ma box") { model.findPublicIP() }
+                    Button(L("Trouver l'adresse de ma box", "Find my router's address")) { model.findPublicIP() }
                         .disabled(model.busy)
                 }
                 HStack {
-                    Text("Port de l'adaptateur :")
+                    LT("Port de l'adaptateur :", "Adapter port:")
                     TextField("47820", text: $model.remotePort)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 80)
                 }
-                Text("Si l'adresse de ta box change de temps en temps, utilise plutôt un nom « DNS dynamique » (souvent proposé dans les réglages de la box).")
+                LT("Si l'adresse de ta box change de temps en temps, utilise plutôt un nom « DNS dynamique » (souvent proposé dans les réglages de la box).", "If your router's address changes from time to time, use a \"dynamic DNS\" name instead (often offered in the router's settings).")
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -2364,7 +2421,7 @@ struct RemotePage: View {
             .padding(4)
         }
 
-        GroupBox("3. Choisir et installer Moonlight sur la PS Vita") {
+        GroupBox(L("3. Choisir et installer Moonlight sur la PS Vita", "3. Choose and install Moonlight on the PS Vita")) {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(RemotePlay.packages) { package in
                     Toggle(isOn: Binding(
@@ -2381,38 +2438,38 @@ struct RemotePage: View {
                     }
                 }
                 if model.selectedPackages.count > 1 {
-                    Picker("La tuile « Jouer à distance » ouvre :", selection: $model.tilePackage) {
+                    Picker(L("La tuile « Jouer à distance » ouvre :", "The \"Remote play\" tile opens:"), selection: $model.tilePackage) {
                         ForEach(RemotePlay.packages.filter { model.selectedPackages.contains($0.titleID) }) {
                             Text($0.name).tag($0.titleID)
                         }
                     }
                     .frame(maxWidth: 460)
                 }
-                Picker("Qualité de l'image :", selection: $model.streamPreset) {
+                Picker(L("Qualité de l'image :", "Picture quality:"), selection: $model.streamPreset) {
                     ForEach(StreamPreset.allCases) { Text($0.title).tag($0) }
                 }
                 .frame(maxWidth: 520)
-                Toggle("Laisser Sunshine ouvrir ses ports sur la box (UPnP, si la box l'autorise)", isOn: $model.sunshineUPnP)
-                Text("Le bouton télécharge les versions cochées, les installe avec VitaShell (écran FTP ouvert, bouton SELECT), ajoute le plugin manette, et enregistre les réglages. Rien n'est coché : seuls le plugin et les réglages sont installés.")
+                Toggle(L("Laisser Sunshine ouvrir ses ports sur la box (UPnP, si la box l'autorise)", "Let Sunshine open its ports on the router (UPnP, if the router allows it)"), isOn: $model.sunshineUPnP)
+                LT("Le bouton télécharge les versions cochées, les installe avec VitaShell (écran FTP ouvert, bouton SELECT), ajoute le plugin manette, et enregistre les réglages. Rien n'est coché : seuls le plugin et les réglages sont installés.", "The button downloads the ticked versions, installs them with VitaShell (FTP screen open, SELECT button), adds the controller plugin, and saves the settings. Nothing ticked: only the plugin and the settings are installed.")
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(model.remoteDone ? "Tout réinstaller" : "Tout installer et régler") { model.installRemoteOnVita() }
+                Button(model.remoteDone ? L("Tout réinstaller", "Reinstall everything") : L("Tout installer et régler", "Install and set up everything")) { model.installRemoteOnVita() }
                     .disabled(model.busy || model.vitaIP.isEmpty)
                     .controlSize(.large)
                 if model.vitaIP.isEmpty {
-                    Text("Trouve d'abord la Vita à l'étape « PS Vita ».").font(.caption).foregroundColor(.orange)
+                    LT("Trouve d'abord la Vita à l'étape « PS Vita ».", "First find the Vita in the \"PS Vita\" step.").font(.caption).foregroundColor(.orange)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
 
-        GroupBox("4. Réglages de la box (redirection de ports)") {
+        GroupBox(L("4. Réglages de la box (redirection de ports)", "4. Router settings (port forwarding)")) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Dans l'interface de ta box, section « Redirection de ports » / « NAT » :")
-                Text("• Vers le **Mac** (\(RemotePlay.macLocalIP())) : TCP **\(RemotePlay.sunshineTCP)** et UDP **\(RemotePlay.sunshineUDP)** (inutile si l'UPnP marche : le journal de Sunshine le dit)")
-                Text("• Vers l'**adaptateur AirVita Pad** (son adresse est dans la liste des appareils de la box) : UDP **\(model.remotePort.isEmpty ? "47820" : model.remotePort)**")
-                Text("Réserve aussi une adresse fixe (« bail DHCP statique ») au Mac et à l'adaptateur, sinon les règles finissent par pointer ailleurs. N'ouvre pas les ports 47990 (réglages de Sunshine) ni 47800 (agent AirVita).")
+                LT("Dans l'interface de ta box, section « Redirection de ports » / « NAT » :", "In your router's interface, \"Port forwarding\" / \"NAT\" section:")
+                LT("• Vers le **Mac** (\(RemotePlay.macLocalIP())) : TCP **\(RemotePlay.sunshineTCP)** et UDP **\(RemotePlay.sunshineUDP)** (inutile si l'UPnP marche : le journal de Sunshine le dit)", "• To the **Mac** (\(RemotePlay.macLocalIP())): TCP **\(RemotePlay.sunshineTCP)** and UDP **\(RemotePlay.sunshineUDP)** (not needed if UPnP works: Sunshine's log says so)")
+                LT("• Vers l'**adaptateur AirVita Pad** (son adresse est dans la liste des appareils de la box) : UDP **\(model.remotePort.isEmpty ? "47820" : model.remotePort)**", "• To the **AirVita Pad adapter** (its address is in the router's device list): UDP **\(model.remotePort.isEmpty ? "47820" : model.remotePort)**")
+                LT("Réserve aussi une adresse fixe (« bail DHCP statique ») au Mac et à l'adaptateur, sinon les règles finissent par pointer ailleurs. N'ouvre pas les ports 47990 (réglages de Sunshine) ni 47800 (agent AirVita).", "Also reserve a fixed address (\"static DHCP lease\") for the Mac and the adapter, otherwise the rules end up pointing elsewhere. Do not open ports 47990 (Sunshine settings) or 47800 (AirVita agent).")
                     .font(.caption).foregroundColor(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -2420,13 +2477,13 @@ struct RemotePage: View {
             .padding(4)
         }
 
-        GroupBox("5. Première connexion (à la maison)") {
+        GroupBox(L("5. Première connexion (à la maison)", "5. First connection (at home)")) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("1. Redémarre la Vita (pour le plugin) et Sunshine (pour l'UPnP).")
-                Text("2. Dans AirVita, touche **Jouer à distance**, puis **Appairer** : le code s'affiche et l'agent le tape dans Sunshine (sinon : Sunshine > **PIN**).")
-                Text("3. Touche un jeu de la liste. SELECT + START (2 s) pour revenir à AirVita ; l'écran de la Vita sert de souris.")
-                Text("4. Hors de chez toi, choisis **Internet** en haut de la page : AirVita passe par l'adresse de la box.")
-                Text("Journal du plugin manette sur la Vita : ux0:data/AirVita/remote_pad.log")
+                LT("1. Redémarre la Vita (pour le plugin) et Sunshine (pour l'UPnP).", "1. Restart the Vita (for the plugin) and Sunshine (for UPnP).")
+                LT("2. Dans AirVita, touche **Jouer à distance**, puis **Appairer** : le code s'affiche et l'agent le tape dans Sunshine (sinon : Sunshine > **PIN**).", "2. In AirVita, touch **Remote play**, then **Pair**: the code shows up and the agent types it into Sunshine (otherwise: Sunshine > **PIN**).")
+                LT("3. Touche un jeu de la liste. SELECT + START (2 s) pour revenir à AirVita ; l'écran de la Vita sert de souris.", "3. Touch a game in the list. SELECT + START (2 s) to come back to AirVita; the Vita's screen is a mouse.")
+                LT("4. Hors de chez toi, choisis **Internet** en haut de la page : AirVita passe par l'adresse de la box.", "4. Away from home, choose **Internet** at the top of the page: AirVita goes through the router's address.")
+                LT("Journal du plugin manette sur la Vita : ux0:data/AirVita/remote_pad.log", "Controller plugin log on the Vita: ux0:data/AirVita/remote_pad.log")
                     .font(.caption).foregroundColor(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -2436,7 +2493,7 @@ struct RemotePage: View {
 
         HStack {
             NextButton(to: .done)
-            Text("Tu peux passer cette étape et y revenir plus tard.").foregroundColor(.secondary)
+            LT("Tu peux passer cette étape et y revenir plus tard.", "You can skip this step and come back to it later.").foregroundColor(.secondary)
         }
     }
 }
@@ -2445,30 +2502,30 @@ struct DonePage: View {
     @EnvironmentObject var model: InstallerModel
 
     var body: some View {
-        Text("Presque fini !").font(.largeTitle.bold())
-        GroupBox("Dernière étape sur la Vita") {
+        LT("Presque fini !", "Almost done!").font(.largeTitle.bold())
+        GroupBox(L("Dernière étape sur la Vita", "Last step on the Vita")) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("1. Ferme la fenêtre FTP de VitaShell (bouton ○ ou ✕).")
+                LT("1. Ferme la fenêtre FTP de VitaShell (bouton ○ ou ✕).", "1. Close VitaShell's FTP window (○ or ✕ button).")
                 if model.installBluetoothPlugin {
-                    Text("2. **Redémarre la Vita** (maintiens le bouton d'alimentation > Éteindre, puis rallume-la) pour activer le plugin manette.")
+                    LT("2. **Redémarre la Vita** (maintiens le bouton d'alimentation > Éteindre, puis rallume-la) pour activer le plugin manette.", "2. **Restart the Vita** (hold the power button > Power Off, then turn it on again) to enable the controller plugin.")
                 }
-                Text("\(model.installBluetoothPlugin ? 3 : 2). Lance **AirVita** depuis l'écran d'accueil.")
+                LT("\(model.installBluetoothPlugin ? 3 : 2). Lance **AirVita** depuis l'écran d'accueil.", "\(model.installBluetoothPlugin ? 3 : 2). Start **AirVita** from the home screen.")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
-        GroupBox("Utilisation") {
+        GroupBox(L("Utilisation", "Use")) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("• Recopie : touche **LANCER LA RECOPIE** sur la Vita, ou sur le Mac : Centre de contrôle > Recopie de l'écran > « \(model.screenName) ».")
-                Text("• Son : choisis « \(model.screenName) » dans Réglages Système > Son > Sortie si besoin.")
-                Text("• Manette Bluetooth : la première fois, touche **MAINTENIR : JUMELER** sur la Vita, puis ajoute « Wireless Controller » dans Réglages Système > Bluetooth du Mac.")
-                Text("• Quitter AirVita : maintiens SELECT + START 2 secondes.")
+                LT("• Recopie : touche **LANCER LA RECOPIE** sur la Vita, ou sur le Mac : Centre de contrôle > Recopie de l'écran > « \(model.screenName) ».", "• Mirroring: touch **START MIRRORING** on the Vita, or on the Mac: Control Center > Screen Mirroring > \"\(model.screenName)\".")
+                LT("• Son : choisis « \(model.screenName) » dans Réglages Système > Son > Sortie si besoin.", "• Sound: choose \"\(model.screenName)\" in System Settings > Sound > Output if needed.")
+                LT("• Manette Bluetooth : la première fois, touche **MAINTENIR : JUMELER** sur la Vita, puis ajoute « Wireless Controller » dans Réglages Système > Bluetooth du Mac.", "• Bluetooth controller: the first time, touch **PAIR** (hold 2 s) on the Vita, then add \"Wireless Controller\" in the Mac's System Settings > Bluetooth.")
+                LT("• Quitter AirVita : maintiens SELECT + START 2 secondes.", "• Quit AirVita: hold SELECT + START for 2 seconds.")
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
-        Button("Quitter l'assistant") { NSApp.terminate(nil) }
+        Button(L("Quitter l'assistant", "Quit the installer")) { NSApp.terminate(nil) }
     }
 }
 
@@ -2477,7 +2534,7 @@ struct AirVitaInstallerApp: App {
     @StateObject private var model = InstallerModel()
 
     var body: some Scene {
-        WindowGroup("Installer AirVita") {
+        WindowGroup(L("Installer AirVita", "AirVita Installer")) {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 820, minHeight: 600)

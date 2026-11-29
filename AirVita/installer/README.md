@@ -1,5 +1,7 @@
 # Installer AirVita (application Mac)
 
+**Français** · [English](README.en.md)
+
 Un assistant qui fait **tout** à la place de l'utilisateur :
 
 - trouve la PS Vita sur le Wi-Fi (serveur FTP de VitaShell) ;
@@ -11,6 +13,8 @@ Un assistant qui fait **tout** à la place de l'utilisateur :
 - prépare le **jeu à distance** (Sunshine, Moonlight, ports de la box).
 
 L'utilisateur n'a besoin ni de VitaSDK, ni du Terminal, ni d'un client FTP : tout est compris dans l'application.
+
+**Langue** : sélecteur **Français | English** en bas de la colonne de gauche, utilisable à tout moment. La première fois, l'assistant prend la langue de macOS. Le choix est aussi envoyé à la Vita (`lang=` dans `config.txt`, avec les réglages) et à l'agent du Mac (`lang.txt`, pour ses fenêtres). Sur la Vita, le bouton **FR | EN** du menu change la langue d'AirVita à tout moment.
 
 ## Fabriquer l'application (toi, une fois par version)
 
@@ -25,6 +29,8 @@ Le script compile le plugin, AirVita, le plugin pour Moonlight, le programme de 
 
 - `dist/Installer AirVita.app`
 - `dist/Installer-AirVita-<version>.zip` ← le fichier à partager
+
+Les messages du script suivent la langue de macOS (`AIRVITA_LANG=fr` ou `AIRVITA_LANG=en` pour la forcer).
 
 Options : `DS4=OFF bash make_release.sh` pour un plugin « Pro Controller » au lieu de « manette PS4 », `KERNEL_INPUT=OFF` pour désactiver la manette hors d'AirVita, `PAD_FIRMWARE=OFF` pour ne pas compiler le programme de l'adaptateur (l'étape « Manette Wi-Fi » l'indique alors).
 

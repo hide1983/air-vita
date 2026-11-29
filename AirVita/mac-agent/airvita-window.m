@@ -136,8 +136,8 @@ static int find_screen(NSString *hint, CGRect *bounds, NSString **name_out)
         NSNumber *num = s.deviceDescription[@"NSScreenNumber"];
         CGDirectDisplayID did = (CGDirectDisplayID) num.unsignedIntValue;
         CGRect b = CGDisplayBounds(did);
-        printf("# écran \"%s\" %.0fx%.0f en %.0f,%.0f%s\n", name.UTF8String, b.size.width, b.size.height,
-               b.origin.x, b.origin.y, CGDisplayIsMain(did) ? " (principal)" : "");
+        printf("# screen \"%s\" %.0fx%.0f at %.0f,%.0f%s\n", name.UTF8String, b.size.width, b.size.height,
+               b.origin.x, b.origin.y, CGDisplayIsMain(did) ? " (main)" : "");
         if (found) continue;
         BOOL match = hint.length && [name rangeOfString:hint options:NSCaseInsensitiveSearch].location != NSNotFound;
         if (!match) match = [name rangeOfString:@"Vita" options:NSCaseInsensitiveSearch].location != NSNotFound;
@@ -158,7 +158,7 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
 
         NSDictionary *opts = @{ (__bridge NSString *) kAXTrustedCheckOptionPrompt: @YES };
         if (!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef) opts)) {
-            printf("ERR autoriser airvita-agent : Réglages Système > Confidentialité et sécurité > Accessibilité\n");
+            printf(TR("ERR autoriser airvita-agent : Réglages Système > Confidentialité et sécurité > Accessibilité\n", "ERR allow airvita-agent: System Settings > Privacy & Security > Accessibility\n"));
             return 2;
         }
 
@@ -187,13 +187,13 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
             if (seen_process && n > 0 && cg_window(pids, n, &covers)) {
                 if (covers) {
                     /* exclusive full screen on the main display: the mirroring already shows it */
-                    printf("OK le jeu occupe déjà tout l'écran (visible sur la Vita avec la recopie)\n");
+                    printf(TR("OK le jeu occupe déjà tout l'écran (visible sur la Vita avec la recopie)\n", "OK the game already fills the screen (visible on the Vita while mirroring)\n"));
                     return 0;
                 }
-                printf("ERR fenêtre non déplaçable : choisir « plein écran » dans les options du jeu\n");
+                printf(TR("ERR fenêtre non déplaçable : choisir « plein écran » dans les options du jeu\n", "ERR window cannot be moved: choose \"full screen\" in the game options\n"));
                 return 3;
             }
-            printf("ERR %s\n", seen_process ? "aucune fenêtre après 45 s (le jeu se lance encore ?)" : "application non ouverte");
+            printf("ERR %s\n", seen_process ? TR("aucune fenêtre après 45 s (le jeu se lance encore ?)", "no window after 45 s (is the game still starting?)") : TR("application non ouverte", "application not open"));
             return 3;
         }
 
@@ -238,7 +238,7 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
             set_position(win, CGPointMake(target_bounds.origin.x, target_bounds.origin.y + top));
             usleep(250 * 1000);
             get_frame(win, &cur);
-            printf("# fenêtre %.0fx%.0f en %.0f,%.0f\n", cur.size.width, cur.size.height, cur.origin.x, cur.origin.y);
+            printf("# window %.0fx%.0f at %.0f,%.0f\n", cur.size.width, cur.size.height, cur.origin.x, cur.origin.y);
         }
         AXUIElementPerformAction(win, kAXRaiseAction);
 
@@ -254,9 +254,9 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
         CFRelease(win);
 
         const char *where = separate ? screen_name.UTF8String
-                          : (mirrored && mirrored != CGMainDisplayID()) ? "l'écran recopié sur la Vita"
-                          : "l'écran principal (recopié)";
-        printf("OK %s sur %s\n", full ? "plein écran" : "agrandie", where);
+                          : (mirrored && mirrored != CGMainDisplayID()) ? TR("l'écran recopié sur la Vita", "the screen mirrored on the Vita")
+                          : TR("l'écran principal (recopié)", "the main screen (mirrored)");
+        printf(TR("OK %s sur %s\n", "OK %s on %s\n"), full ? TR("plein écran", "full screen") : TR("agrandie", "enlarged"), where);
         return 0;
     }
 }
@@ -279,7 +279,7 @@ int airvita_show_pid_main(pid_t pid, const char *screen_hint)
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
         if (!regular_app(pid)) {
-            printf("ERR application introuvable (déjà fermée ?)\n");
+            printf(TR("ERR application introuvable (déjà fermée ?)\n", "ERR application not found (already closed?)\n"));
             return 3;
         }
     }
@@ -323,26 +323,27 @@ int airvita_quit_pid_main(pid_t pid)
         setvbuf(stdout, NULL, _IOLBF, 0);
         NSRunningApplication *a = regular_app(pid);
         if (!a) {
-            printf("ERR application introuvable (déjà fermée ?)\n");
+            printf(TR("ERR application introuvable (déjà fermée ?)\n", "ERR application not found (already closed?)\n"));
             return 3;
         }
         if ([a.bundleIdentifier isEqualToString:@"com.apple.finder"]) {
-            printf("ERR le Finder ne se ferme pas\n");
+            printf(TR("ERR le Finder ne se ferme pas\n", "ERR the Finder does not quit\n"));
             return 4;
         }
         NSString *name = a.localizedName ?: @"?";
         if (![a terminate]) {
-            printf("ERR %s refuse de se fermer\n", name.UTF8String);
+            printf(TR("ERR %s refuse de se fermer\n", "ERR %s refuses to quit\n"), name.UTF8String);
             return 5;
         }
         for (int i = 0; i < 30; i++) {          /* up to 3 s */
             usleep(100 * 1000);
             if (kill(pid, 0) != 0) {
-                printf("OK %s fermée\n", name.UTF8String);
+                printf(TR("OK %s fermée\n", "OK %s closed\n"), name.UTF8String);
                 return 0;
             }
         }
-        printf("OK fermeture demandée (%s demande peut-être d'enregistrer, voir le Mac)\n", name.UTF8String);
+        printf(TR("OK fermeture demandée (%s demande peut-être d'enregistrer, voir le Mac)\n",
+                  "OK quit requested (%s may ask to save, see the Mac)\n"), name.UTF8String);
         return 0;
     }
 }
@@ -386,7 +387,7 @@ int airvita_icon_main(const char *target, int is_path, pid_t pid, int size, cons
             if (path && [[NSFileManager defaultManager] fileExistsAtPath:path]) icon = [ws iconForFile:path];
         }
         if (!icon) {
-            printf("ERR icône introuvable\n");
+            printf(TR("ERR icône introuvable\n", "ERR icon not found\n"));
             return 3;
         }
 
@@ -395,7 +396,7 @@ int airvita_icon_main(const char *target, int is_path, pid_t pid, int size, cons
                      samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
                          bytesPerRow:0 bitsPerPixel:0];
         if (!rep) {
-            printf("ERR mémoire\n");
+            printf(TR("ERR mémoire\n", "ERR out of memory\n"));
             return 4;
         }
         rep.size = NSMakeSize(size, size);
@@ -412,7 +413,7 @@ int airvita_icon_main(const char *target, int is_path, pid_t pid, int size, cons
 
         NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         if (!png.length || ![png writeToFile:[NSString stringWithUTF8String:out_path] atomically:YES]) {
-            printf("ERR écriture de l'icône impossible\n");
+            printf(TR("ERR écriture de l'icône impossible\n", "ERR cannot write the icon\n"));
             return 5;
         }
         printf("OK %lu\n", (unsigned long) png.length);

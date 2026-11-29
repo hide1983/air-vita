@@ -33,5 +33,8 @@ float audio_get_volume(void);
 
 /* one-line status for the overlay */
 void audio_get_status(char *out, int out_len);
+/* short state for the menu */
+enum { AUDIO_ST_MISSING = 0, AUDIO_ST_OFF, AUDIO_ST_WAIT, AUDIO_ST_FILL, AUDIO_ST_PLAY };
+int audio_get_state(void);
 
 #endif

@@ -17,6 +17,7 @@
 #include <psp2/kernel/processmgr.h>
 
 #include "pad_wifi.h"
+#include "i18n.h"
 #include "log.h"
 
 #define DISCOVERY_INTERVAL_US 1000000ULL
@@ -216,17 +217,17 @@ int pad_wifi_ready(void)
 void pad_wifi_get_status(char *out, int out_len)
 {
     if (sock < 0) {
-        snprintf(out, out_len, "Manette Wi-Fi : réseau indisponible");
+        snprintf(out, out_len, TR("Manette Wi-Fi : réseau indisponible", "Wi-Fi controller: no network"));
     } else if (!found) {
-        snprintf(out, out_len, "Manette Wi-Fi : recherche de l'adaptateur AirVita Pad...");
+        snprintf(out, out_len, TR("Manette Wi-Fi : recherche de l'adaptateur AirVita Pad...", "Wi-Fi controller: looking for the AirVita Pad adapter..."));
     } else if (now_us() - last_status_us > STATUS_TIMEOUT_US) {
-        snprintf(out, out_len, "Manette Wi-Fi : \"%s\" (%s) ne répond plus", pad_name, pad_ip_str);
+        snprintf(out, out_len, TR("Manette Wi-Fi : \"%s\" (%s) ne répond plus", "Wi-Fi controller: \"%s\" (%s) does not answer any more"), pad_name, pad_ip_str);
     } else if (rejected) {
-        snprintf(out, out_len, "Manette Wi-Fi : adaptateur associé à une autre Vita (maintenir BOOT 3 s)");
+        snprintf(out, out_len, TR("Manette Wi-Fi : adaptateur associé à une autre Vita (maintenir BOOT 3 s)", "Wi-Fi controller: adapter paired with another Vita (hold BOOT 3 s)"));
     } else if (!usb_ok) {
-        snprintf(out, out_len, "Manette Wi-Fi : \"%s\" trouvé, mais pas reconnu par le Mac (USB)", pad_name);
+        snprintf(out, out_len, TR("Manette Wi-Fi : \"%s\" trouvé, mais pas reconnu par le Mac (USB)", "Wi-Fi controller: \"%s\" found, but not seen by the Mac (USB)"), pad_name);
     } else {
-        snprintf(out, out_len, "Manette Wi-Fi : \"%s\" (%s) prêt, manette PS4 filaire sur le Mac",
+        snprintf(out, out_len, TR("Manette Wi-Fi : \"%s\" (%s) prêt, manette PS4 filaire sur le Mac", "Wi-Fi controller: \"%s\" (%s) ready, wired PS4 controller on the Mac"),
                  pad_name, pad_ip_str);
     }
 }

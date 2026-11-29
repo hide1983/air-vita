@@ -1,0 +1,178 @@
+# AirVita
+
+[Français](README.md) · **English**
+
+PS Vita homebrew (firmware 3.60, HENkaku / Enso, taiHEN) that:
+
+- shows up on the Mac as an **AirPlay display** (Control Center → Screen Mirroring), with sound;
+- sends the Vita's buttons to the Mac as a **controller**: over Bluetooth (`vita-ns-controller` kernel plugin, seen as a PS4 controller) or over Wi-Fi with the **AirVita Pad** adapter (ESP32-S3);
+- drives the Mac through the **Mac agent**: start mirroring, choose the mirrored screen, open / quit applications and put them full screen on the Vita;
+- plays the Mac's games **remotely** with a built-in Moonlight client (Sunshine on the Mac).
+
+The AirPlay part is a port of the UxPlay library (`uxplay_lib/`, with fixes for the Vita). H.264 video is decoded by the console's hardware decoder.
+
+## Language
+
+AirVita, the Mac agent and the installer are available in **French** and **English**, and the language can be changed at any time:
+
+- **on the Vita**: **FR | EN** button at the top of the menu (next to the title). The choice is kept in `config.txt` (`lang=fr` or `lang=en`) and sent to the agent: its answers (messages shown on the Vita) follow the Vita's language;
+- **in the installer**: **Français | English** picker at the bottom of the left column. It also sets the Vita's language (sent with the settings) and the language of the agent's windows on the Mac (`lang.txt` in `~/Library/Application Support/AirVita`);
+- **scripts** (`install.sh`, `make_release.sh`): macOS language, or `AIRVITA_LANG=fr` / `AIRVITA_LANG=en`.
+
+## What works
+
+- Video: up to 1920×1088 and 60 fps announced to the Mac (960×544 and 60 fps by default).
+- Sound: AAC-ELD while mirroring, ALAC in audio-only AirPlay, decoded by ffmpeg. On the Mac, pick the Vita's screen as the sound output if needed.
+- Controller: buttons, D-pad, sticks, L/R, Select/Start. The rear touchpad is ZL/ZR (top) and L3/R3 (bottom). HOME and CAPTURE are in the touch menu.
+- Wi-Fi and Bluetooth share the same chip on the Vita: stutters are possible when both run (the Wi-Fi adapter avoids this).
+
+## Installation
+
+The easiest way: the **AirVita Installer** (see [installer/README.en.md](installer/README.en.md)), which installs everything without the Terminal.
+
+### Building (on the Mac)
+
+VitaSDK and these packages are needed:
+
+```sh
+vdpm vita2d zlib curl expat   # curl brings openssl 1.1.1: do NOT install the "openssl" package (1.0.2, conflicts)
+vdpm lame mpg123 ffmpeg       # sound and Moonlight client
+```
+
+Everything at once (plugin, AirVita, Moonlight plugin, ESP32-S3 firmware, agent, installer):
+
+```sh
+cd ~/airplayvita/AirVita/installer
+bash make_release.sh
+```
+
+Or one by one:
+
+```sh
+# Bluetooth controller kernel plugin (accepts input from AirVita, AIRV00001)
+cd ~/airplayvita/vita-ns-controller && cmake -S . -B build && cmake --build build
+# the application
+cd ~/airplayvita/AirVita && cmake -S . -B build && cmake --build build
+# the Mac agent
+cd ~/airplayvita/AirVita/mac-agent && ./install.sh
+```
+
+The plugin `build/vita_ns_controller.skprx` replaces the old file in `ur0:tai/` (same name, same line in taiHEN's `config.txt`); then restart the Vita. The VPK `build/airvita.vpk` is installed with VitaShell.
+
+## Use
+
+1. Start AirVita: the menu shows the AirPlay name, the IP address, the controller and sound status.
+2. Mirroring: touch **START MIRRORING** (the Mac agent starts it), or on the Mac: Control Center → **Screen Mirroring** → "PS Vita".
+3. Bluetooth controller: if the Vita was already paired with the Mac, press a button to reconnect. Otherwise, hold **PAIR** for 2 seconds, then add "Wireless Controller" in System Settings → Bluetooth.
+4. Touch the front screen to show or hide the menu.
+5. Hold **SELECT + START** for 2 seconds to quit.
+
+Menu tiles: Home / PS, Capture, L / ZL and R / ZR (swap), Pair (or Wi-Fi adapter), Mac apps, Remote play, Start mirroring / Hide. At the top: **FR | EN**. In the status card: **Mac screen**.
+
+## Settings: `ux0:data/AirVita/config.txt`
+
+```
+name=PS Vita          # name of the AirPlay display
+width=960             # size announced to the Mac (up to 1920×1088)
+height=544
+fps=60                # 30 or 60
+pull=1
+audio=1               # 0: sound stays on the Mac
+audio_buffer=120      # audio buffer in ms (20 to 500): smaller = less delay
+lang=en               # fr or en (FR | EN button of the menu)
+swap_l=0              # 1: swap L and ZL
+swap_r=0              # 1: swap R and ZR
+pad=bt                # bt: Bluetooth; wifi: AirVita Pad adapter
+pad_ip=               # adapter address if the search fails
+mac_ip=               # Mac address if the search fails
+app_fullscreen=1      # 0: do not put opened applications full screen
+auto_mirror=0         # 1: start mirroring when AirVita opens
+```
+
+## Controller over Wi-Fi (ESP32-S3 adapter)
+
+Instead of Bluetooth, the Vita can send its buttons over Wi-Fi to a small ESP32-S3 adapter plugged into the Mac, which shows up as a wired PS4 controller. See [esp32-pad/README.en.md](esp32-pad/README.en.md); the installer programs the board and sets `pad=wifi`.
+
+## Opening Mac applications from the Vita
+
+A small program, `airvita-agent`, runs on the Mac and waits for AirVita's requests on the local network (ports 47800 TCP and 47801 UDP).
+
+1. Install it with the installer (Mac step), or by hand: `cd ~/airplayvita/AirVita/mac-agent && ./install.sh`. It starts right away, then at each login.
+2. Choose the applications: in the installer (Mac step > "Choose the applications…"), click their icons, 12 at most. You can also edit `~/Library/Application Support/AirVita/apps.txt`: one per line, `.app` file name without ".app" (`Safari`, `Steam`…), full path, or `path|name shown on the Vita`.
+3. On the Vita: **MAC APPS**. The first time, the Mac shows an "AirVita" window: click **Allow**.
+4. Touch an application to open it. The **MODE** button goes from OPEN to ON THE VITA (show an already open application full screen on the Vita), then QUIT. A green dot marks an open application.
+
+### Open applications
+
+The **Favorites | Open** switch at the top of the page goes from the favorites (`apps.txt`) to the **applications open** on the Mac (the ones in the Dock, 16 at most, in alphabetical order). In this list, **MODE** chooses between **ON THE VITA** (window moved to the Vita screen and put full screen) and **QUIT** (normal quit: the application may ask to save, on the Mac). The Finder does not quit.
+
+### Starting mirroring from the Vita
+
+While nothing is mirrored, AirVita looks for the agent on the network every 4 seconds and shows "… is ready". The **START MIRRORING** button then asks the Mac to start mirroring to the Vita. With `auto_mirror=1`, this happens by itself when AirVita starts.
+
+macOS has no official command for this: the agent drives Control Center (Screen Mirroring > "PS Vita") with the Accessibility permission, as if you clicked. A macOS update can break this step; the agent log then lists what it found.
+
+### Choosing the mirrored Mac screen
+
+The **MAC SCREEN** button (in the menu's status card) opens the list of the Mac's screens:
+
+- a **Mac screen** (built-in, external monitor…): the Vita mirrors that one;
+- **SEPARATE DISPLAY**: the Vita becomes a screen of its own (extended desktop);
+- **MAC SETTING**: AirVita changes nothing any more, macOS decides.
+
+The green dot shows what the Vita displays right now. The choice is applied right away if mirroring is running, and the agent keeps it (`screen.txt` in `~/Library/Application Support/AirVita`) to apply it again after each **START MIRRORING**. The agent uses CoreGraphics (the same setting as "Mirror" in System Settings > Displays), with no extra permission.
+
+### Full screen on the Vita
+
+In OPEN mode, the application is also moved to the Vita screen and put full screen (`app_fullscreen=0` to stop that).
+
+- If the Mac uses the Vita as a **separate display**, the window is moved to the screen whose name contains the Vita's name ("PS Vita"), then put full screen.
+- While **mirroring**, the window goes to the mirrored screen (the main one, or the one chosen with MAC SCREEN) and is put full screen.
+- `airvita-agent` needs the **Accessibility** permission (System Settings > Privacy & Security > Accessibility). After each `install.sh`, remove it from this list and add it again.
+- Some games handle their own full screen and cannot be moved: set the screen in the game's options then.
+
+Only the applications of `apps.txt` can be opened or quit, and only by an approved Vita (list in `tokens.txt`, same folder; deleting this file removes all approvals).
+
+macOS may ask: to accept incoming connections for `airvita-agent` (firewall), local network access, and the first time an application is quit, to allow `airvita-agent` to control it. Answer yes.
+
+Log: `~/Library/Logs/airvita-agent.log`. Uninstall: `./uninstall.sh`.
+
+The Vita finds the Mac through the AirPlay connection; without mirroring, it looks for it on the network. The address can also be forced with `mac_ip=`.
+
+## Remote play (Moonlight + Sunshine)
+
+AirPlay mirroring only works on the home network (the Mac connects to the Vita). To play the Mac's games, at home or elsewhere (4G, another Wi-Fi):
+
+- **Picture and sound**: [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac, Moonlight client **built into AirVita** (`src/moonlight.c`, with [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) and the `libgamestream` of [moonlight-embedded](https://github.com/moonlight-stream/moonlight-embedded) in `third_party/`). The Vita connects to the Mac: away from home, forward Sunshine's ports on the router to the Mac (TCP 47984, 47989, 48010; UDP 47998-48000, 48002, 48010), or let Sunshine open them (UPnP).
+- **On the Vita**: the **Remote play** tile. Choose **Home** (the Mac found by the agent) or **Internet** (`remote_pad_host`), pair with the code shown, list of Sunshine's games, then the game full screen: video through the same hardware decoder as AirPlay, Opus sound through ffmpeg, the screen is a mouse (slide, touch = click, two fingers = right click). SELECT + START (2 s) goes back to AirVita (the game keeps running on the Mac; "Quit the game" stops it). The "Moonlight app" button opens the separate application, as a fallback.
+- **Buttons**: Sunshine cannot create a controller on macOS. The buttons go through the Bluetooth controller (at home) or the ESP32-S3 adapter plugged into the Mac. With the separate Moonlight application, the `remote-pad/` plugin (`airvita_remote_pad.suprx`, taiHEN sections `*XYZZ00002` and `*VMOON0001`) sends the buttons to the adapter; remotely it sends them to `remote_pad_host:remote_pad_port` (UDP port forwarded by the router to the adapter).
+- **Automatic pairing**: at home, AirVita asks the agent (`SUNPIN`) to type the code into Sunshine through its API (`https://localhost:47990/api/pin`), with the Sunshine login saved by the installer in `~/Library/Application Support/AirVita/sunshine.netrc`.
+- **Building**: `vdpm curl expat` is needed (besides ffmpeg). Without them, AirVita builds without the built-in client and the page says so.
+
+The installer ("Remote" step) installs Sunshine (link), the chosen Moonlight applications ([Vita Moonlight](https://github.com/xyzz/vita-moonlight) `XYZZ00002`, [VitaMoon](https://github.com/LouisF37/VitaMoon) `VMOON0001`), the picture quality, the controller plugin, `upnp = enabled` in `~/.config/sunshine/sunshine.conf` and these settings:
+
+```
+remote_pad_host=home.ddns.net     # router IP address or dynamic DNS name (empty = home only)
+remote_pad_port=47820             # UDP port forwarded to the adapter
+remote_pad=1                      # 0 to turn the plugin off
+moonlight_titleid=XYZZ00002       # fallback Moonlight application (VMOON0001 for VitaMoon)
+stream_fps=60                     # built-in client: 30 or 60 fps (960×544)
+stream_bitrate=8000               # kb/s at home
+stream_bitrate_internet=3000      # kb/s over the Internet
+stream_gamepad=0                  # 1: also send the buttons to Sunshine (no effect on macOS today)
+```
+
+Built-in client keys: `ux0:data/AirVita/moonlight/` (created the first time, up to a minute). Plugin log: `ux0:data/AirVita/remote_pad.log`.
+
+## Troubleshooting
+
+The log is in `ux0:data/AirVita/log.txt` (on the Vita) and `~/Library/Logs/airvita-agent.log` (on the Mac). Send them with a description of the problem.
+
+## Licenses
+
+- `uxplay_lib/`: UxPlay code (GPL-3.0 / LGPL-2.1 depending on the file, see `uxplay_lib/LICENSE.UxPlay`), modified for the Vita.
+- `compat/plist.c`: replaces libplist (LGPL-2.1+).
+- `third_party/moonlight-common-c` (GPL-3.0) and `third_party/libgamestream` (GPL-3.0, moonlight-embedded), see their `README.AirVita`.
+- `sce_gap.ld`: from juanjsebgarcia/vita-moonlight (GPL-3.0).
+- `vita-ns-controller`: MIT license (kyokuheishin).
+- The rest of AirVita: GPL-3.0-or-later.

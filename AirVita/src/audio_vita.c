@@ -14,6 +14,7 @@
 #include <psp2/kernel/processmgr.h>
 
 #include "audio_vita.h"
+#include "i18n.h"
 #include "log.h"
 
 #ifdef AIRVITA_HAVE_FFMPEG
@@ -505,15 +506,30 @@ float audio_get_volume(void)
 void audio_get_status(char *out, int out_len)
 {
 #ifndef AIRVITA_HAVE_FFMPEG
-    snprintf(out, out_len, "Son : non compilé (installer ffmpeg avec vdpm), le son reste sur le Mac");
+    snprintf(out, out_len, "%s", TR("Son : non compilé (installer ffmpeg avec vdpm), le son reste sur le Mac",
+                                    "Sound: not built (install ffmpeg with vdpm), sound stays on the Mac"));
 #else
     if (port < 0) {
-        snprintf(out, out_len, "Son : désactivé");
+        snprintf(out, out_len, "%s", TR("Son : désactivé", "Sound: off"));
     } else if (st_ct < 0) {
-        snprintf(out, out_len, "Son : en attente (Mac : Réglages > Son > Sortie > cet écran)");
+        snprintf(out, out_len, "%s", TR("Son : en attente (Mac : Réglages > Son > Sortie > cet écran)",
+                                        "Sound: waiting (Mac: Settings > Sound > Output > this screen)"));
     } else {
-        snprintf(out, out_len, "Son : %s, tampon %u ms, %s%s", ct_name(st_ct), FRAMES_TO_MS(st_fill),
-                 st_playing ? "lecture" : "remplissage", gain == 0.0f ? " (muet)" : "");
+        snprintf(out, out_len, TR("Son : %s, tampon %u ms, %s%s", "Sound: %s, buffer %u ms, %s%s"),
+                 ct_name(st_ct), FRAMES_TO_MS(st_fill),
+                 st_playing ? TR("lecture", "playing") : TR("remplissage", "filling"),
+                 gain == 0.0f ? TR(" (muet)", " (muted)") : "");
     }
+#endif
+}
+
+int audio_get_state(void)
+{
+#ifndef AIRVITA_HAVE_FFMPEG
+    return AUDIO_ST_MISSING;
+#else
+    if (port < 0) return AUDIO_ST_OFF;
+    if (st_ct < 0) return AUDIO_ST_WAIT;
+    return st_playing ? AUDIO_ST_PLAY : AUDIO_ST_FILL;
 #endif
 }

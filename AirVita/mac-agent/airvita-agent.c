@@ -22,6 +22,7 @@
  *       SCREEN <main|ext|id|auto>    -> OK <detail> | ERR <reason>
  *           (Mac screen copied on the Vita, or ext = separate display; kept in
  *            screen.txt and applied again after each MIRROR 1; auto = let macOS choose)
+ *       LANG <fr|en>                 -> OK   (language of the answers, French by default)
  *       PING                         -> PONG
  *       BYE
  *   UDP 47801 : discovery, "AIRVITA? 1" -> "AIRVITA! 1 47800 <mac name>"
@@ -57,6 +58,7 @@
 #include <limits.h>
 #ifdef __APPLE__
 #include <libproc.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <mach-o/dyld.h>
 #endif
 
@@ -121,9 +123,22 @@ static void trim(char *s)
 /* helper processes (open, osascript)                                 */
 /* ------------------------------------------------------------------ */
 
-/* run argv[0] with argv, capture stdout+stderr; returns the exit status or -1 */
-static int run_capture(char *const argv[], char *out, size_t out_len)
+/* run argv[0] with argv, capture stdout+stderr; returns the exit status or -1.
+ * lang >= 0: AIRVITA_LANG=fr (0) / en (1) for the helper messages */
+static int run_capture_lang(char *const argv[], char *out, size_t out_len, int lang)
 {
+    char *envp_buf[256];
+    char **envp = environ;
+    char lang_var[] = "AIRVITA_LANG=fr";
+    if (lang >= 0) {
+        int k = 0;
+        for (char **e = environ; *e && k < 254; e++)
+            if (strncmp(*e, "AIRVITA_LANG=", 13)) envp_buf[k++] = *e;
+        if (lang) memcpy(lang_var + 13, "en", 2);
+        envp_buf[k++] = lang_var;
+        envp_buf[k] = NULL;
+        envp = envp_buf;
+    }
     int pipefd[2];
     if (out && out_len) out[0] = 0;
     if (pipe(pipefd) < 0) return -1;
@@ -136,7 +151,7 @@ static int run_capture(char *const argv[], char *out, size_t out_len)
     posix_spawn_file_actions_addclose(&fa, pipefd[1]);
 
     pid_t pid;
-    int err = posix_spawn(&pid, argv[0], &fa, NULL, argv, environ);
+    int err = posix_spawn(&pid, argv[0], &fa, NULL, argv, envp);
     posix_spawn_file_actions_destroy(&fa);
     close(pipefd[1]);
     if (err) {
@@ -162,6 +177,45 @@ static int run_capture(char *const argv[], char *out, size_t out_len)
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+static int run_capture(char *const argv[], char *out, size_t out_len)
+{
+    return run_capture_lang(argv, out, out_len, -1);
+}
+
+/* language on the Mac (dialogs, apps.txt): lang.txt written by the installer
+ * ("fr" / "en"), otherwise the first preferred language of macOS */
+static char lang_path[1200];
+
+static int mac_lang_en(void)
+{
+    char buf[16] = "";
+    FILE *f = fopen(lang_path, "r");
+    if (f) {
+        if (!fgets(buf, sizeof(buf), f)) buf[0] = 0;
+        fclose(f);
+        if (!strncmp(buf, "en", 2)) return 1;
+        if (!strncmp(buf, "fr", 2)) return 0;
+    }
+#ifdef __APPLE__
+    int en = 0;
+    CFArrayRef langs = CFLocaleCopyPreferredLanguages();
+    if (langs) {
+        if (CFArrayGetCount(langs) > 0) {
+            char code[16] = "";
+            CFStringRef l = CFArrayGetValueAtIndex(langs, 0);
+            if (CFStringGetCString(l, code, sizeof(code), kCFStringEncodingUTF8)) en = strncmp(code, "fr", 2) != 0;
+        }
+        CFRelease(langs);
+    }
+    return en;
+#else
+    const char *l = getenv("LANG");
+    return l && strncmp(l, "fr", 2);
+#endif
+}
+
+#define TRL(en_flag, fr, en) ((en_flag) ? (en) : (fr))
+
 static void first_line(char *s)
 {
     s[strcspn(s, "\r\n")] = 0;
@@ -170,27 +224,43 @@ static void first_line(char *s)
 
 static int ask_user(const char *vita_name, const char *ip)
 {
-    char msg[400], out[256];
+    int en = mac_lang_en();
+    const char *deny = TRL(en, "Refuser", "Deny"), *allow = TRL(en, "Autoriser", "Allow");
+    char msg[400], out[256], script[400], expect[64];
     snprintf(msg, sizeof(msg),
-             "« %s » (%s) veut ouvrir et fermer des applications sur ce Mac.\n\n"
-             "Seules les applications de apps.txt sont concernées. Autoriser cette PS Vita ?",
+             TRL(en, "« %s » (%s) veut ouvrir et fermer des applications sur ce Mac.\n\n"
+                     "Seules les applications de apps.txt sont concernées. Autoriser cette PS Vita ?",
+                     "\"%s\" (%s) wants to open and quit applications on this Mac.\n\n"
+                     "Only the applications of apps.txt are concerned. Allow this PS Vita?"),
              vita_name, ip);
+    snprintf(script, sizeof(script),
+             "display dialog (item 1 of argv) buttons {\"%s\", \"%s\"} "
+             "default button \"%s\" cancel button \"%s\" with title \"AirVita\" "
+             "with icon caution giving up after 60", deny, allow, allow, deny);
     char *argv[] = {
         "/usr/bin/osascript",
         "-e", "on run argv",
-        "-e", "display dialog (item 1 of argv) buttons {\"Refuser\", \"Autoriser\"} "
-              "default button \"Autoriser\" cancel button \"Refuser\" with title \"AirVita\" "
-              "with icon caution giving up after 60",
+        "-e", script,
         "-e", "end run",
         msg, NULL
     };
     run_capture(argv, out, sizeof(out));
-    return strstr(out, "button returned:Autoriser") && !strstr(out, "gave up:true");
+    snprintf(expect, sizeof(expect), "button returned:%s", allow);
+    return strstr(out, expect) && !strstr(out, "gave up:true");
 }
 
 /* ------------------------------------------------------------------ */
 /* files                                                              */
 /* ------------------------------------------------------------------ */
+
+static const char default_apps_en[] =
+    "# Applications the PS Vita can open and quit, one per line (12 at most).\n"
+    "# Write the name of the .app file without \".app\" (Safari, Steam, Music, \"App Store\"...)\n"
+    "# or a full path: /Applications/Games/MyGame.app\n"
+    "# Changes are used right away (REFRESH on the Vita).\n"
+    "Safari\n"
+    "Steam\n"
+    "Music\n";
 
 static const char default_apps[] =
     "# Applications que la PS Vita peut ouvrir et fermer, une par ligne (12 au maximum).\n"
@@ -208,7 +278,7 @@ static void ensure_files(void)
     if (stat(apps_path, &st) < 0) {
         FILE *f = fopen(apps_path, "w");
         if (f) {
-            fputs(default_apps, f);
+            fputs(mac_lang_en() ? default_apps_en : default_apps, f);
             fclose(f);
             logmsg("created %s", apps_path);
         }
@@ -399,10 +469,10 @@ static int open_app(const app_t *a, char *err, size_t err_len)
 
 /* helper process (airvita-window.m, airvita-mirror.m): logs its "# ..."
  * lines and returns its last OK / ERR line */
-static int run_helper(char *const argv[], const char *what, char *reply, size_t reply_len)
+static int run_helper(char *const argv[], const char *what, char *reply, size_t reply_len, int en)
 {
     char out[8192];
-    int ret = run_capture(argv, out, sizeof(out));
+    int ret = run_capture_lang(argv, out, sizeof(out), en);
     reply[0] = 0;
     char *save = NULL;
     for (char *l = strtok_r(out, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
@@ -411,7 +481,7 @@ static int run_helper(char *const argv[], const char *what, char *reply, size_t 
         logmsg("  %s: %s", what, l);
         if (!strncmp(l, "OK", 2) || !strncmp(l, "ERR", 3)) snprintf(reply, reply_len, "%s", l);
     }
-    if (!reply[0]) snprintf(reply, reply_len, "ERR %s impossible (code %d)", what, ret);
+    if (!reply[0]) snprintf(reply, reply_len, TRL(en, "ERR %s impossible (code %d)", "ERR %s failed (code %d)"), what, ret);
     return ret;
 }
 
@@ -420,7 +490,16 @@ static int run_helper(char *const argv[], const char *what, char *reply, size_t 
  * in sunshine.netrc, written by the installer. Recent Sunshine wants a CSRF token. */
 static const char sunpin_script[] =
     "pin=\"$1\"; name=\"$2\"; netrc=\"$3\"; base=https://localhost:47990\n"
-    "[ -f \"$netrc\" ] || { echo \"ERR identifiant Sunshine inconnu : le saisir dans l'assistant (étape À distance), ou taper le code dans Sunshine\"; exit 0; }\n"
+    "if [ \"$AIRVITA_LANG\" = en ]; then\n"
+    "  m_nologin=\"ERR Sunshine login unknown: enter it in the installer (Remote step), or type the code in Sunshine\"\n"
+    "  m_badlogin=\"ERR Sunshine login refused (fix it in the installer)\"; m_ok=\"OK code accepted by Sunshine\"\n"
+    "  m_fail=\"ERR Sunshine did not take the code: type it in Sunshine > PIN\"\n"
+    "else\n"
+    "  m_nologin=\"ERR identifiant Sunshine inconnu : le saisir dans l'assistant (étape À distance), ou taper le code dans Sunshine\"\n"
+    "  m_badlogin=\"ERR identifiant Sunshine refusé (le corriger dans l'assistant)\"; m_ok=\"OK code accepté par Sunshine\"\n"
+    "  m_fail=\"ERR Sunshine n'a pas pris le code : le taper dans Sunshine > PIN\"\n"
+    "fi\n"
+    "[ -f \"$netrc\" ] || { echo \"$m_nologin\"; exit 0; }\n"
     "i=0; out=\n"
     "while [ $i -lt 25 ]; do\n"
     "  tok=$(/usr/bin/curl -sk --max-time 5 --netrc-file \"$netrc\" \"$base/api/csrf-token\" 2>/dev/null"
@@ -428,27 +507,27 @@ static const char sunpin_script[] =
     "  out=$(/usr/bin/curl -sk --max-time 5 --netrc-file \"$netrc\" -w ' HTTP%{http_code}'"
     " -H 'Content-Type: application/json' ${tok:+-H \"X-CSRF-Token: $tok\"}"
     " -X POST -d \"{\\\"pin\\\":\\\"$pin\\\",\\\"name\\\":\\\"$name\\\"}\" \"$base/api/pin\" 2>&1)\n"
-    "  case \"$out\" in *HTTP401*) echo \"ERR identifiant Sunshine refusé (le corriger dans l'assistant)\"; exit 0;; esac\n"
-    "  case \"$out\" in *true*) echo \"OK code accepté par Sunshine\"; exit 0;; esac\n"
+    "  case \"$out\" in *HTTP401*) echo \"$m_badlogin\"; exit 0;; esac\n"
+    "  case \"$out\" in *true*) echo \"$m_ok\"; exit 0;; esac\n"
     "  i=$((i+1)); sleep 1\n"
     "done\n"
-    "echo \"ERR Sunshine n'a pas pris le code : le taper dans Sunshine > PIN ($(echo \"$out\" | tr -d '\\n' | cut -c1-80))\"\n";
+    "echo \"$m_fail ($(echo \"$out\" | tr -d '\\n' | cut -c1-80))\"\n";
 
-static int show_app(const app_t *a, const char *vita_name, char *reply, size_t reply_len)
+static int show_app(const app_t *a, const char *vita_name, char *reply, size_t reply_len, int en)
 {
     char *argv[] = { self_path, "--show", (char *) a->target, a->is_path ? "1" : "0",
                      (char *) vita_name, NULL };
-    return run_helper(argv, "show", reply, reply_len);
+    return run_helper(argv, "show", reply, reply_len, en);
 }
 
 static pthread_mutex_t mirror_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static int mirror(const char *vita_name, int on, char *reply, size_t reply_len)
+static int mirror(const char *vita_name, int on, char *reply, size_t reply_len, int en)
 {
     char *argv[] = { self_path, "--mirror", (char *) vita_name, on ? "1" : "0", NULL };
     /* one Control Center automation at a time */
     pthread_mutex_lock(&mirror_lock);
-    int ret = run_helper(argv, "mirror", reply, reply_len);
+    int ret = run_helper(argv, "mirror", reply, reply_len, en);
     pthread_mutex_unlock(&mirror_lock);
     return ret;
 }
@@ -486,13 +565,14 @@ static int save_screen_choice(const char *choice)
 }
 
 /* returns the helper status (4: the Vita display is not there) */
-static int apply_screen(const char *vita_name, const char *choice, int wait_s, char *reply, size_t reply_len)
+static int apply_screen(const char *vita_name, const char *choice, int wait_s, char *reply, size_t reply_len,
+                        int en)
 {
     char wait[16];
     snprintf(wait, sizeof(wait), "%d", wait_s);
     char *argv[] = { self_path, "--screen", (char *) vita_name, (char *) choice, wait, NULL };
     pthread_mutex_lock(&mirror_lock);
-    int ret = run_helper(argv, "screen", reply, reply_len);
+    int ret = run_helper(argv, "screen", reply, reply_len, en);
     pthread_mutex_unlock(&mirror_lock);
     return ret;
 }
@@ -503,7 +583,7 @@ static void *screen_after_mirror(void *arg)
     char *vita_name = arg;
     char choice[32], reply[300];
     if (load_screen_choice(choice, sizeof(choice))) {
-        apply_screen(vita_name, choice, 20, reply, sizeof(reply));
+        apply_screen(vita_name, choice, 20, reply, sizeof(reply), 0);
         logmsg("screen \"%s\" for \"%s\" after mirroring: %s", choice, vita_name, reply);
     }
     free(vita_name);
@@ -511,12 +591,12 @@ static void *screen_after_mirror(void *arg)
 }
 
 /* polite quit of the running application (helper --quitpid), never launches it */
-static int quit_app(const app_t *a, char *err, size_t err_len)
+static int quit_app(const app_t *a, char *err, size_t err_len, int en)
 {
     pid_t pids[16];
     int n = airvita_find_app_pids(a->target, a->is_path, pids, 16);
     if (n <= 0) {
-        snprintf(err, err_len, "%s n'est pas ouverte", a->name);
+        snprintf(err, err_len, TRL(en, "%s n'est pas ouverte", "%s is not open"), a->name);
         return 1;
     }
     char reply[300] = "";
@@ -524,7 +604,7 @@ static int quit_app(const app_t *a, char *err, size_t err_len)
         char pidstr[16];
         snprintf(pidstr, sizeof(pidstr), "%d", (int) pids[i]);
         char *argv[] = { self_path, "--quitpid", pidstr, NULL };
-        run_helper(argv, "quitpid", reply, sizeof(reply));
+        run_helper(argv, "quitpid", reply, sizeof(reply), en);
         if (!strncmp(reply, "OK", 2)) {
             err[0] = 0;
             return 0;
@@ -543,6 +623,7 @@ typedef struct {
     int fd;
     char ip[INET_ADDRSTRLEN];
     char vita_name[64];
+    int en;              /* LANG en: English answers */
     char buf[2048];
     size_t len;
 } client_t;
@@ -628,7 +709,7 @@ static void sunshine_pin(client_t *c, const char *args)
     }
     pin[n] = 0;
     if (n != 4 || (args[4] && args[4] != ' ')) {
-        send_str(c, "ERR code invalide");
+        send_str(c, "%s", TRL(c->en, "ERR code invalide", "ERR invalid code"));
         return;
     }
     if (args[4] == ' ') {
@@ -639,7 +720,7 @@ static void sunshine_pin(client_t *c, const char *args)
         if (k) name[k] = 0;
     }
     char *argv[] = { "/bin/sh", "-c", (char *) sunpin_script, "sh", pin, name, sunshine_netrc, NULL };
-    run_helper(argv, "sunpin", reply, sizeof(reply));
+    run_helper(argv, "sunpin", reply, sizeof(reply), c->en);
     send_str(c, "%s", reply);
 }
 
@@ -657,7 +738,7 @@ static void send_icon(client_t *c, const app_t *a, pid_t pid)
         snprintf(pidstr, sizeof(pidstr), "%d", a ? 0 : (int) pid);
         char *argv[] = { self_path, "--icon", a ? (char *) a->target : "", a && a->is_path ? "1" : "0",
                          pidstr, sizestr, path, NULL };
-        run_helper(argv, "icon", reply, sizeof(reply));
+        run_helper(argv, "icon", reply, sizeof(reply), c->en);
         if (strncmp(reply, "OK", 2)) {
             send_str(c, "%s", reply);
             return;
@@ -675,7 +756,7 @@ static void send_icon(client_t *c, const app_t *a, pid_t pid)
     }
     if (!a) unlink(path);   /* per-pid icons are not kept */
     if (!data || n <= 0 || n > ICON_MAX) {
-        send_str(c, "ERR icône illisible");
+        send_str(c, "%s", TRL(c->en, "ERR icône illisible", "ERR icon unreadable"));
     } else if (send_str(c, "PNG %ld", n) == 0) {
         send_all(c, data, (size_t) n);
     }
@@ -747,7 +828,7 @@ static void send_screens(client_t *c)
 {
     char out[8192], choice[32];
     char *argv[] = { self_path, "--screens", c->vita_name, NULL };
-    run_capture(argv, out, sizeof(out));
+    run_capture_lang(argv, out, sizeof(out), c->en);
     char *save = NULL;
     int n = 0;
     for (char *l = strtok_r(out, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
@@ -799,6 +880,9 @@ static void *client_thread(void *arg)
         if (!strcmp(line, "BYE")) break;
         if (!strcmp(line, "PING")) {
             send_str(c, "PONG");
+        } else if (!strncmp(line, "LANG ", 5)) {
+            c->en = !strncmp(line + 5, "en", 2);
+            send_str(c, "OK");
         } else if (!strcmp(line, "LIST")) {
             int n = load_apps(apps);
             for (int i = 0; i < n; i++) send_str(c, "APP %d %s", app_running(&apps[i]), apps[i].name);
@@ -808,10 +892,10 @@ static void *client_thread(void *arg)
             const app_t *a = find_app(apps, n, line + 5);
             char reply[300];
             if (!a) {
-                send_str(c, "ERR non autorisée (absente de apps.txt)");
+                send_str(c, "%s", TRL(c->en, "ERR non autorisée (absente de apps.txt)", "ERR not allowed (not in apps.txt)"));
                 continue;
             }
-            show_app(a, c->vita_name, reply, sizeof(reply));
+            show_app(a, c->vita_name, reply, sizeof(reply), c->en);
             logmsg("show \"%s\" on \"%s\" for %s: %s", a->name, c->vita_name, c->ip, reply);
             send_str(c, "%s", reply);
         } else if (!strcmp(line, "RUNNING")) {
@@ -820,32 +904,32 @@ static void *client_thread(void *arg)
             int n = load_apps(apps);
             const app_t *a = find_app(apps, n, line + 5);
             if (a) send_icon(c, a, 0);
-            else send_str(c, "ERR non autorisée (absente de apps.txt)");
+            else send_str(c, "%s", TRL(c->en, "ERR non autorisée (absente de apps.txt)", "ERR not allowed (not in apps.txt)"));
         } else if (!strncmp(line, "SUNPIN ", 7)) {
             logmsg("sunpin for %s", c->ip);
             sunshine_pin(c, line + 7);
         } else if (!strncmp(line, "ICONPID ", 8)) {
             int pid = atoi(line + 8);
             if (pid > 1) send_icon(c, NULL, (pid_t) pid);
-            else send_str(c, "ERR pid invalide");
+            else send_str(c, "%s", TRL(c->en, "ERR pid invalide", "ERR invalid pid"));
         } else if (!strncmp(line, "SHOWPID ", 8) || !strncmp(line, "QUITPID ", 8)) {
             int show = line[0] == 'S';
             int pid = atoi(line + 8);
             char reply[300], pidstr[16];
             if (pid <= 1) {
-                send_str(c, "ERR pid invalide");
+                send_str(c, "%s", TRL(c->en, "ERR pid invalide", "ERR invalid pid"));
                 continue;
             }
             snprintf(pidstr, sizeof(pidstr), "%d", pid);
             char *argv_show[] = { self_path, "--showpid", pidstr, c->vita_name, NULL };
             char *argv_quit[] = { self_path, "--quitpid", pidstr, NULL };
-            run_helper(show ? argv_show : argv_quit, show ? "showpid" : "quitpid", reply, sizeof(reply));
+            run_helper(show ? argv_show : argv_quit, show ? "showpid" : "quitpid", reply, sizeof(reply), c->en);
             logmsg("%s %d for %s: %s", show ? "show" : "quit", pid, c->ip, reply);
             send_str(c, "%s", reply);
         } else if (!strncmp(line, "MIRROR ", 7)) {
             char reply[300];
             int on = atoi(line + 7) != 0;
-            mirror(c->vita_name, on, reply, sizeof(reply));
+            mirror(c->vita_name, on, reply, sizeof(reply), c->en);
             logmsg("mirror %s to \"%s\" for %s: %s", on ? "on" : "off", c->vita_name, c->ip, reply);
             send_str(c, "%s", reply);
             if (on && !strncmp(reply, "OK", 2)) {
@@ -863,17 +947,19 @@ static void *client_thread(void *arg)
             if (!strcmp(choice, "auto")) {
                 save_screen_choice(NULL);
                 logmsg("screen: macOS chooses again (for %s)", c->ip);
-                send_str(c, "OK réglage de macOS (à la prochaine recopie)");
+                send_str(c, "%s", TRL(c->en, "OK réglage de macOS (à la prochaine recopie)",
+                                          "OK macOS setting (from the next mirroring)"));
                 continue;
             }
             if (!valid_screen_choice(choice)) {
-                send_str(c, "ERR choix d'écran invalide");
+                send_str(c, "%s", TRL(c->en, "ERR choix d'écran invalide", "ERR invalid screen choice"));
                 continue;
             }
             if (save_screen_choice(choice) < 0) logmsg("cannot write %s: %s", screen_path, strerror(errno));
-            int ret = apply_screen(c->vita_name, choice, 2, reply, sizeof(reply));
+            int ret = apply_screen(c->vita_name, choice, 2, reply, sizeof(reply), c->en);
             logmsg("screen \"%s\" for \"%s\" (%s): %s", choice, c->vita_name, c->ip, reply);
-            if (ret == 4) send_str(c, "OK choix enregistré : appliqué au lancement de la recopie");
+            if (ret == 4) send_str(c, "%s", TRL(c->en, "OK choix enregistré : appliqué au lancement de la recopie",
+                                                "OK choice saved: applied when mirroring starts"));
             else send_str(c, "%s", reply);
         } else if (!strncmp(line, "OPEN ", 5) || !strncmp(line, "QUIT ", 5)) {
             int open = line[0] == 'O';
@@ -881,15 +967,16 @@ static void *client_thread(void *arg)
             const app_t *a = find_app(apps, n, line + 5);
             char err[256];
             if (!a) {
-                send_str(c, "ERR non autorisée (absente de apps.txt)");
+                send_str(c, "%s", TRL(c->en, "ERR non autorisée (absente de apps.txt)", "ERR not allowed (not in apps.txt)"));
                 logmsg("%s refused: \"%s\" is not in apps.txt", open ? "open" : "quit", line + 5);
                 continue;
             }
-            int ret = open ? open_app(a, err, sizeof(err)) : quit_app(a, err, sizeof(err));
+            int ret = open ? open_app(a, err, sizeof(err)) : quit_app(a, err, sizeof(err), c->en);
             logmsg("%s \"%s\" for %s: %s%s%s", open ? "open" : "quit", a->name, c->ip,
                    ret == 0 ? "ok" : "failed", err[0] ? " - " : "", err);
             if (ret == 0) send_str(c, "OK");
-            else send_str(c, "ERR %.200s", err[0] ? err : (open ? "impossible d'ouvrir" : "impossible de fermer"));
+            else send_str(c, "ERR %.200s", err[0] ? err : open ? TRL(c->en, "impossible d'ouvrir", "cannot open")
+                                                               : TRL(c->en, "impossible de fermer", "cannot quit"));
         } else {
             send_str(c, "ERR unknown command");
         }
@@ -1030,6 +1117,7 @@ int main(int argc, char **argv_main)
     snprintf(icons_dir, sizeof(icons_dir), "%s/icons", data_dir);
     snprintf(sunshine_netrc, sizeof(sunshine_netrc), "%s/sunshine.netrc", data_dir);
     snprintf(screen_path, sizeof(screen_path), "%s/screen.txt", data_dir);
+    snprintf(lang_path, sizeof(lang_path), "%s/lang.txt", data_dir);
     ensure_files();
 
     char out[128];

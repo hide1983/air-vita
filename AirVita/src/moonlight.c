@@ -14,6 +14,7 @@
 #ifndef AIRVITA_HAVE_MOONLIGHT
 /* built without curl/openssl/expat: the page explains what is missing */
 #include "moonlight.h"
+#include "i18n.h"
 int ml_init(const char *key_dir, const char *device_name) { (void) key_dir; (void) device_name; return -1; }
 void ml_fini(void) {}
 void ml_set_settings(const ml_settings_t *s) { (void) s; }
@@ -25,7 +26,7 @@ ml_state_t ml_state(void) { return ML_ERROR; }
 int ml_streaming(void) { return 0; }
 void ml_get_status(char *out, int out_len)
 {
-    snprintf(out, out_len, "AirVita a été compilé sans Moonlight intégré (vdpm curl expat, puis recompiler)");
+    snprintf(out, out_len, TR("AirVita a été compilé sans Moonlight intégré (vdpm curl expat, puis recompiler)", "AirVita was built without built-in Moonlight (vdpm curl expat, then rebuild)"));
 }
 void ml_get_pin(char *out, int out_len) { if (out_len) out[0] = 0; }
 void ml_get_address(char *out, int out_len, int *internet) { if (out_len) out[0] = 0; if (internet) *internet = 0; }
@@ -49,6 +50,7 @@ void ml_controller(uint32_t b, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry, u
 #include "audio_vita.h"
 #include "mac_remote.h"
 #include "log.h"
+#include "i18n.h"
 
 /* Vita buttons (psp2/ctrl.h), repeated here to keep this file portable */
 #define VB_SELECT   0x00000001
@@ -127,13 +129,13 @@ static void set_state(ml_state_t s, const char *fmt, ...)
 static const char *gs_message(int r)
 {
     switch (r) {
-    case GS_OUT_OF_MEMORY: return "mémoire insuffisante";
-    case GS_INVALID: return "réponse invalide";
-    case GS_WRONG_STATE: return "état inattendu";
-    case GS_IO_ERROR: return "fichiers de clés illisibles";
-    case GS_UNSUPPORTED_VERSION: return "version de Sunshine non prise en charge";
-    case GS_NOT_SUPPORTED_MODE: return "résolution refusée";
-    default: return gs_error ? gs_error : "échec";
+    case GS_OUT_OF_MEMORY: return TR("mémoire insuffisante", "out of memory");
+    case GS_INVALID: return TR("réponse invalide", "invalid answer");
+    case GS_WRONG_STATE: return TR("état inattendu", "unexpected state");
+    case GS_IO_ERROR: return TR("fichiers de clés illisibles", "key files unreadable");
+    case GS_UNSUPPORTED_VERSION: return TR("version de Sunshine non prise en charge", "Sunshine version not supported");
+    case GS_NOT_SUPPORTED_MODE: return TR("résolution refusée", "resolution refused");
+    default: return gs_error ? gs_error : TR("échec", "failed");
     }
 }
 
@@ -267,10 +269,10 @@ static void fetch_apps(void)
         list = next;
     }
     if (r != GS_OK) {
-        set_state(ML_ERROR, "Liste des jeux illisible : %s", gs_message(r));
+        set_state(ML_ERROR, TR("Liste des jeux illisible : %s", "Game list unreadable: %s"), gs_message(r));
     } else {
-        set_state(ML_READY, "%d jeu(x) sur Sunshine%s", app_count,
-                  server.currentGame ? " (une partie est en cours)" : "");
+        set_state(ML_READY, TR("%d jeu(x) sur Sunshine%s", "%d game(s) on Sunshine%s"), app_count,
+                  server.currentGame ? TR(" (une partie est en cours)", " (a game is in progress)") : "");
     }
 }
 
@@ -278,20 +280,20 @@ static void do_connect(void)
 {
     char ip_text[128];
     snprintf(ip_text, sizeof(ip_text), "%s", address);
-    set_state(ML_BUSY, "Connexion à Sunshine (%s)... La première fois, la Vita crée ses clés (jusqu'à une minute).",
+    set_state(ML_BUSY, TR("Connexion à Sunshine (%s)... La première fois, la Vita crée ses clés (jusqu'à une minute).", "Connecting to Sunshine (%s)... The first time, the Vita creates its keys (up to a minute)."),
               ip_text);
     connected_server = 0;
     memset(&server, 0, sizeof(server));
     int r = gs_init(&server, address, 47989, key_dir, 0, true);
     if (r != GS_OK) {
-        set_state(ML_ERROR, "Sunshine ne répond pas sur %s : %s", ip_text, gs_message(r));
+        set_state(ML_ERROR, TR("Sunshine ne répond pas sur %s : %s", "Sunshine does not answer on %s: %s"), ip_text, gs_message(r));
         return;
     }
     connected_server = 1;
     LOG("moonlight: %s, paired %d, current game %d, https port %u", server.serverInfo.serverInfoAppVersion
         ? server.serverInfo.serverInfoAppVersion : "?", server.paired, server.currentGame, server.httpsPort);
     if (!server.paired) {
-        set_state(ML_NEED_PAIR, "Cette Vita n'est pas encore appairée avec Sunshine");
+        set_state(ML_NEED_PAIR, TR("Cette Vita n'est pas encore appairée avec Sunshine", "This Vita is not paired with Sunshine yet"));
         return;
     }
     fetch_apps();
@@ -314,9 +316,9 @@ static void do_pair(void)
     if (!internet) {
         /* at home the AirVita agent types the PIN into Sunshine for us */
         for (int i = 0; i < 40 && mac_remote_request_sunshine_pin(code, device_name) < 0; i++) usleep(50 * 1000);
-        set_state(ML_PAIRING, "Appairage... (le Mac tape le code tout seul ; sinon, tape-le dans Sunshine > PIN)");
+        set_state(ML_PAIRING, TR("Appairage... (le Mac tape le code tout seul ; sinon, tape-le dans Sunshine > PIN)", "Pairing... (the Mac types the code by itself; otherwise, type it in Sunshine > PIN)"));
     } else {
-        set_state(ML_PAIRING, "Tape ce code dans Sunshine > PIN, sur le Mac");
+        set_state(ML_PAIRING, TR("Tape ce code dans Sunshine > PIN, sur le Mac", "Type this code in Sunshine > PIN, on the Mac"));
     }
 
     int r = gs_pair(&server, code);
@@ -324,7 +326,7 @@ static void do_pair(void)
     pin[0] = 0;
     pthread_mutex_unlock(&lock);
     if (r != GS_OK) {
-        set_state(ML_NEED_PAIR, "Appairage refusé : %s", gs_message(r));
+        set_state(ML_NEED_PAIR, TR("Appairage refusé : %s", "Pairing refused: %s"), gs_message(r));
         return;
     }
     LOG("moonlight: paired");
@@ -334,10 +336,10 @@ static void do_pair(void)
 static void do_start(int app_id)
 {
     if (!connected_server || !server.paired) {
-        set_state(ML_ERROR, "Pas connecté à Sunshine");
+        set_state(ML_ERROR, TR("Pas connecté à Sunshine", "Not connected to Sunshine"));
         return;
     }
-    set_state(ML_STARTING, "Lancement du jeu...");
+    set_state(ML_STARTING, TR("Lancement du jeu...", "Starting the game..."));
 
     /* another game already running on the Mac: close it first */
     if (server.currentGame && server.currentGame != app_id) {
@@ -362,7 +364,7 @@ static void do_start(int app_id)
 
     int r = gs_start_app(&server, &cfg, app_id, false, false, settings.gamepad ? 1 : 0);
     if (r != GS_OK) {
-        set_state(ML_ERROR, "Sunshine refuse de lancer le jeu : %s", gs_message(r));
+        set_state(ML_ERROR, TR("Sunshine refuse de lancer le jeu : %s", "Sunshine refuses to start the game: %s"), gs_message(r));
         return;
     }
 
@@ -389,14 +391,14 @@ static void do_start(int app_id)
     terminated = 0;
     r = LiStartConnection(&server.serverInfo, &cfg, &cl, &dr, &ar, NULL, 0, NULL, 0);
     if (r != 0) {
-        set_state(ML_ERROR, "Connexion au flux impossible (%d). À distance : vérifier les ports de Sunshine sur la box.", r);
+        set_state(ML_ERROR, TR("Connexion au flux impossible (%d). À distance : vérifier les ports de Sunshine sur la box.", "Cannot connect to the stream (%d). Remote: check the Sunshine ports on the router."), r);
         return;
     }
     if (settings.gamepad) {
         LiSendControllerArrivalEvent(0, 1, LI_CTYPE_PS, 0xFFFFFFFF, LI_CCAP_ANALOG_TRIGGERS);
     }
     streaming = 1;
-    set_state(ML_STREAMING, "En jeu");
+    set_state(ML_STREAMING, TR("En jeu", "Playing"));
 }
 
 static void do_stop(int quit_game)
@@ -413,7 +415,7 @@ static void do_stop(int quit_game)
         server.currentGame = 0;
     }
     if (connected_server && server.paired) fetch_apps();
-    else set_state(ML_IDLE, "Flux arrêté");
+    else set_state(ML_IDLE, TR("Flux arrêté", "Stream stopped"));
 }
 
 static void *worker_main(void *arg)
@@ -427,8 +429,8 @@ static void *worker_main(void *arg)
             video_reset();
             audio_flush();
             if (connected_server) fetch_apps();
-            set_state(ML_ERROR, code == 0 ? "Le jeu s'est fermé sur le Mac"
-                                          : "Connexion perdue (code %d)", code);
+            set_state(ML_ERROR, code == 0 ? TR("Le jeu s'est fermé sur le Mac", "The game was closed on the Mac")
+                                          : TR("Connexion perdue (code %d)", "Connection lost (code %d)"), code);
         }
 
         pthread_mutex_lock(&lock);
@@ -475,7 +477,7 @@ int ml_init(const char *dir, const char *name)
         LOG("moonlight: cannot start the worker (%d)", r);
         return -1;
     }
-    snprintf(status, sizeof(status), "Prêt");
+    snprintf(status, sizeof(status), TR("Prêt", "Ready"));
     return 0;
 }
 

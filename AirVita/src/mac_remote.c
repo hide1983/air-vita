@@ -20,6 +20,7 @@
 #include <psp2/kernel/threadmgr.h>
 
 #include "mac_remote.h"
+#include "i18n.h"
 #include "log.h"
 
 #define CONNECT_TIMEOUT_MS   1500
@@ -65,7 +66,7 @@ static volatile int show_after_open = 1;
 
 static mac_app_t apps[MAC_REMOTE_MAX_APPS];
 static int app_count;
-static char status[128] = "Appuyer sur ACTUALISER";
+static char status[128];
 static char mac_name[64];
 static char detected_name[64];
 static char detected_ip[32];
@@ -399,7 +400,7 @@ static int connect_agent(conn_t *c, char *ip_used, int ip_len)
     if (valid_ipv4(d) && strcmp(d, a) && strcmp(d, b)) candidates[n++] = d;
 
     for (int i = 0; i < n; i++) {
-        set_status("Connexion à %s...", candidates[i]);
+        set_status(TR("Connexion à %s...", "Connecting to %s..."), candidates[i]);
         c->fd = tcp_connect(candidates[i], agent_port);
         if (c->fd >= 0) {
             snprintf(ip_used, ip_len, "%s", candidates[i]);
@@ -407,7 +408,7 @@ static int connect_agent(conn_t *c, char *ip_used, int ip_len)
         }
     }
 
-    set_status("Recherche de l'agent sur le réseau...");
+    set_status(TR("Recherche de l'agent sur le réseau...", "Looking for the agent on the network..."));
     char ip[32], name[64];
     int port = 0;
     if (discover(ip, sizeof(ip), &port, name, sizeof(name)) == 0) {
@@ -462,7 +463,7 @@ static void do_request(int type, const char *name, int pid)
     }
 
     if (connect_agent(&c, ip, sizeof(ip)) < 0) {
-        set_status("Agent introuvable : lancer airvita-agent sur le Mac (voir README)");
+        set_status(TR("Agent introuvable : lancer airvita-agent sur le Mac (voir README)", "Agent not found: start airvita-agent on the Mac (see README)"));
         return;
     }
 
@@ -470,21 +471,25 @@ static void do_request(int type, const char *name, int pid)
     if (send_line(&c, line) < 0) goto io_error;
     int r = read_line(&c, line, sizeof(line), 2000);
     if (r == 0) {
-        set_status("Autoriser la PS Vita dans la fenêtre AirVita du Mac...");
+        set_status(TR("Autoriser la PS Vita dans la fenêtre AirVita du Mac...", "Allow the PS Vita in the AirVita window on the Mac..."));
         r = read_line(&c, line, sizeof(line), APPROVAL_TIMEOUT_MS);
     }
     if (r <= 0) goto io_error;
     if (!strncmp(line, "DENIED", 6)) {
-        set_status("Refusé sur le Mac (supprimer tokens.txt sur le Mac pour redemander)");
+        set_status(TR("Refusé sur le Mac (supprimer tokens.txt sur le Mac pour redemander)", "Refused on the Mac (delete tokens.txt on the Mac to ask again)"));
         goto out;
     }
     if (strncmp(line, "OK", 2)) {
-        set_status("Réponse inattendue : %.60s", line);
+        set_status(TR("Réponse inattendue : %.60s", "Unexpected answer: %.60s"), line);
         goto out;
     }
     lock_acquire();
     snprintf(mac_name, sizeof(mac_name), "%.63s", line[2] == ' ' ? line + 3 : ip);
     lock_release();
+
+    /* the agent answers in the language of the Vita (an older agent says ERR: fine) */
+    snprintf(line, sizeof(line), "LANG %s", i18n_en ? "en" : "fr");
+    if (send_line(&c, line) < 0 || read_line(&c, line, sizeof(line), REPLY_TIMEOUT_MS) <= 0) goto io_error;
 
     if (type == REQ_SUNPIN) {
         /* the built-in Moonlight client is pairing: let the agent type the PIN into Sunshine */
@@ -492,19 +497,19 @@ static void do_request(int type, const char *name, int pid)
         if (send_line(&c, line) < 0) goto io_error;
         if (read_line(&c, line, sizeof(line), 60000) <= 0) goto io_error;
         LOG("mac: SUNPIN -> %s", line);
-        set_status("Sunshine : %.100s", !strncmp(line, "OK", 2) && line[2] == ' ' ? line + 3 : line);
+        set_status(TR("Sunshine : %.100s", "Sunshine: %.100s"), !strncmp(line, "OK", 2) && line[2] == ' ' ? line + 3 : line);
         send_line(&c, "BYE");
         goto out;
     }
 
     if (type == REQ_SCREEN) {
-        set_status("Changement d'écran sur %s...", mac_name);
+        set_status(TR("Changement d'écran sur %s...", "Changing screen on %s..."), mac_name);
         snprintf(line, sizeof(line), "SCREEN %s", name);
         if (send_line(&c, line) < 0) goto io_error;
         if (read_line(&c, line, sizeof(line), 30000) <= 0) goto io_error;
         LOG("mac: SCREEN %s -> %s", name, line);
-        if (!strncmp(line, "OK", 2)) set_status("Mac : %.100s", line[2] == ' ' ? line + 3 : "ok");
-        else set_status("Mac : %.100s", line);
+        if (!strncmp(line, "OK", 2)) set_status(TR("Mac : %.100s", "Mac: %.100s"), line[2] == ' ' ? line + 3 : "ok");
+        else set_status(TR("Mac : %.100s", "Mac: %.100s"), line);
         type = REQ_SCREENS;   /* then refresh the list */
     }
 
@@ -518,7 +523,7 @@ static void do_request(int type, const char *name, int pid)
             if (read_line(&c, line, sizeof(line), REPLY_TIMEOUT_MS * 2) <= 0) goto io_error;
             if (!strcmp(line, "END")) break;
             if (!strncmp(line, "ERR", 3)) {   /* older agent: no SCREENS command */
-                set_status("Mac : %.100s (mettre à jour l'agent avec l'assistant)", line);
+                set_status(TR("Mac : %.100s (mettre à jour l'agent avec l'assistant)", "Mac: %.100s (update the agent with the installer)"), line);
                 send_line(&c, "BYE");
                 goto out;
             }
@@ -548,21 +553,21 @@ static void do_request(int type, const char *name, int pid)
         lock_release();
         /* after SCREEN <choice> (name set), keep the answer of the Mac on screen */
         if (!name[0])
-            set_status("%d écran(s) sur %s%s", count, mac_name,
-                       vita_on ? "" : "  ·  sans recopie : le choix servira au prochain lancement");
+            set_status(TR("%d écran(s) sur %s%s", "%d screen(s) on %s%s"), count, mac_name,
+                       vita_on ? "" : TR("  ·  sans recopie : le choix servira au prochain lancement", "  ·  not mirroring: the choice is used next time"));
         send_line(&c, "BYE");
         goto out;
     }
 
     if (type == REQ_MIRROR) {
         int on = name[0] == '1';
-        set_status("%s de la recopie sur %s...", on ? "Lancement" : "Arrêt", mac_name);
+        set_status(TR("%s de la recopie sur %s...", "%s mirroring on %s..."), on ? TR("Lancement", "Starting") : TR("Arrêt", "Stopping"), mac_name);
         snprintf(line, sizeof(line), "MIRROR %d", on);
         if (send_line(&c, line) < 0) goto io_error;
         /* the Mac drives Control Center: a few seconds */
         if (read_line(&c, line, sizeof(line), 30000) <= 0) goto io_error;
-        if (!strncmp(line, "OK", 2)) set_status("Mac : %.100s", line[2] == ' ' ? line + 3 : "ok");
-        else set_status("Mac : %.100s", line);
+        if (!strncmp(line, "OK", 2)) set_status(TR("Mac : %.100s", "Mac: %.100s"), line[2] == ' ' ? line + 3 : "ok");
+        else set_status(TR("Mac : %.100s", "Mac: %.100s"), line);
         send_line(&c, "BYE");
         goto out;
     }
@@ -572,32 +577,32 @@ static void do_request(int type, const char *name, int pid)
         if (send_line(&c, line) < 0) goto io_error;
         if (read_line(&c, line, sizeof(line), 20000) <= 0) goto io_error;
         if (!strncmp(line, "OK", 2)) {
-            set_status("%s : %s", name, type == REQ_OPEN ? "ouverture demandée" : "fermeture demandée");
+            set_status(TR("%s : %s", "%s: %s"), name, type == REQ_OPEN ? TR("ouverture demandée", "opening") : TR("fermeture demandée", "quitting"));
         } else {
-            set_status("%s : %.80s", name, line);
+            set_status(TR("%s : %.80s", "%s: %.80s"), name, line);
         }
         if (type == REQ_QUIT || !show_after_open || strncmp(line, "OK", 2))
             sceKernelDelayThread(1500 * 1000);   /* let the app start/stop before refreshing */
     }
 
     if (type == REQ_SHOW || (type == REQ_OPEN && show_after_open && !strncmp(line, "OK", 2))) {
-        set_status("%s : placement sur l'écran de la Vita...", name);
+        set_status(TR("%s : placement sur l'écran de la Vita...", "%s: moving to the Vita screen..."), name);
         snprintf(line, sizeof(line), "SHOW %s", name);
         if (send_line(&c, line) < 0) goto io_error;
         /* the Mac waits up to 15 s for the app, then 45 s for its window (games) */
         if (read_line(&c, line, sizeof(line), 75000) <= 0) goto io_error;
-        if (!strncmp(line, "OK", 2)) set_status("%s : %.90s", name, line[2] == ' ' ? line + 3 : "affichée");
-        else set_status("%s : %.90s", name, line);
+        if (!strncmp(line, "OK", 2)) set_status(TR("%s : %.90s", "%s: %.90s"), name, line[2] == ' ' ? line + 3 : TR("affichée", "shown"));
+        else set_status(TR("%s : %.90s", "%s: %.90s"), name, line);
     }
 
     if (type == REQ_SHOWPID || type == REQ_QUITPID) {
         int show = type == REQ_SHOWPID;
-        set_status("%s : %s...", name, show ? "placement sur l'écran de la Vita" : "fermeture");
+        set_status(TR("%s : %s...", "%s: %s..."), name, show ? TR("placement sur l'écran de la Vita", "moving to the Vita screen") : TR("fermeture", "quitting"));
         snprintf(line, sizeof(line), "%s %d", show ? "SHOWPID" : "QUITPID", pid);
         if (send_line(&c, line) < 0) goto io_error;
         if (read_line(&c, line, sizeof(line), 75000) <= 0) goto io_error;
-        if (!strncmp(line, "OK", 2)) set_status("%s : %.90s", name, line[2] == ' ' ? line + 3 : "ok");
-        else set_status("%s : %.90s", name, line);
+        if (!strncmp(line, "OK", 2)) set_status(TR("%s : %.90s", "%s: %.90s"), name, line[2] == ' ' ? line + 3 : "ok");
+        else set_status(TR("%s : %.90s", "%s: %.90s"), name, line);
     }
 
     /* refresh the list shown on the page */
@@ -630,10 +635,10 @@ static void do_request(int type, const char *name, int pid)
     }
     lock_release();
     if (type == REQ_LIST) {
-        if (count) set_status("%d application(s) sur %s", count, mac_name);
-        else set_status("Aucune application : éditer apps.txt sur le Mac");
+        if (count) set_status(TR("%d application(s) sur %s", "%d application(s) on %s"), count, mac_name);
+        else set_status(TR("Aucune application : éditer apps.txt sur le Mac", "No application: edit apps.txt on the Mac"));
     } else if (type == REQ_RUNNING) {
-        set_status("%d application(s) ouverte(s) sur %s", count, mac_name);
+        set_status(TR("%d application(s) ouverte(s) sur %s", "%d open application(s) on %s"), count, mac_name);
     }
     /* icons last: the list is already on screen */
     if (fetch_icons(&c, list, count, open_list) < 0) {
@@ -644,7 +649,7 @@ static void do_request(int type, const char *name, int pid)
     goto out;
 
 io_error:
-    set_status("Connexion perdue avec l'agent (%s)", ip);
+    set_status(TR("Connexion perdue avec l'agent (%s)", "Connection to the agent lost (%s)"), ip);
 out:
     if (c.fd >= 0) close(c.fd);
 }
@@ -682,6 +687,7 @@ int mac_remote_init(const char *device_name, const char *token, const char *mac_
     snprintf(dev_name, sizeof(dev_name), "%s", device_name && device_name[0] ? device_name : "PS Vita");
     snprintf(dev_token, sizeof(dev_token), "%s", token ? token : "");
     snprintf(ip_override, sizeof(ip_override), "%s", mac_ip ? mac_ip : "");
+    snprintf(status, sizeof(status), "%s", TR("Appuyer sur ACTUALISER", "Press REFRESH"));
     if (port > 0 && port < 65536) agent_port = port;
     /* the name goes at the end of the HELLO line: no newline */
     for (char *p = dev_name; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
@@ -794,16 +800,16 @@ void mac_remote_get_screen_label(char *out, int out_len)
 {
     lock_acquire();
     if (screen_count < 0) {
-        snprintf(out, out_len, "Toucher pour choisir");
+        snprintf(out, out_len, TR("Toucher pour choisir", "Touch to choose"));
     } else if (!strcmp(screen_choice, "auto")) {
-        snprintf(out, out_len, "Réglage du Mac");
+        snprintf(out, out_len, TR("Réglage du Mac", "Mac setting"));
     } else if (!strcmp(screen_choice, "ext")) {
-        snprintf(out, out_len, "Écran séparé");
+        snprintf(out, out_len, TR("Écran séparé", "Separate display"));
     } else if (!strcmp(screen_choice, "main")) {
-        snprintf(out, out_len, "Écran principal");
+        snprintf(out, out_len, TR("Écran principal", "Main screen"));
     } else {
         unsigned int id = (unsigned int) strtoul(screen_choice, NULL, 10);
-        snprintf(out, out_len, "Écran %u", id);
+        snprintf(out, out_len, TR("Écran %u", "Screen %u"), id);
         for (int i = 0; i < screen_count; i++)
             if (screens[i].id == id) snprintf(out, out_len, "%s", screens[i].name);
     }

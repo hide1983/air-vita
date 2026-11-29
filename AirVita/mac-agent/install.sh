@@ -1,21 +1,30 @@
 #!/bin/bash
 # Installe airvita-agent sur le Mac : il démarre tout seul à chaque ouverture de session.
+# Installs airvita-agent on the Mac: it starts by itself at each login.
 set -e
 cd "$(dirname "$0")"
+# language: AIRVITA_LANG=fr|en, else lang.txt (installer), else macOS
+AV_DIR="$HOME/Library/Application Support/AirVita"
+if [ -z "$AIRVITA_LANG" ]; then
+    AIRVITA_LANG=$(head -c 2 "$AV_DIR/lang.txt" 2>/dev/null || true)
+    [ -n "$AIRVITA_LANG" ] || AIRVITA_LANG=$(defaults read -g AppleLanguages 2>/dev/null | sed -n '2s/[^a-z]*\([a-z][a-z]\).*/\1/p')
+fi
+[ "$AIRVITA_LANG" = fr ] || AIRVITA_LANG=en
+t() { if [ "$AIRVITA_LANG" = en ]; then echo "$2"; else echo "$1"; fi; }
 
 DIR="$HOME/Library/Application Support/AirVita"
 PLIST="$HOME/Library/LaunchAgents/com.airvita.agent.plist"
 LOGFILE="$HOME/Library/Logs/airvita-agent.log"
 
 if ! /usr/bin/xcrun --find clang >/dev/null 2>&1; then
-    echo "Il faut les outils de développement d'Apple : xcode-select --install"
+    t "Il faut les outils de développement d'Apple : xcode-select --install" "Apple's developer tools are needed: xcode-select --install"
     exit 1
 fi
 
 mkdir -p "$DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 /usr/bin/xcrun clang -O2 -Wall -fobjc-arc -o "$DIR/airvita-agent" airvita-agent.c airvita-window.m airvita-mirror.m airvita-screens.m \
     -framework AppKit -framework ApplicationServices
-echo "Compilé : $DIR/airvita-agent"
+t "Compilé : $DIR/airvita-agent" "Built: $DIR/airvita-agent"
 
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -48,15 +57,15 @@ launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
 sleep 1
 if launchctl print "gui/$(id -u)/com.airvita.agent" 2>/dev/null | grep -q "state = running"; then
-    echo "airvita-agent tourne."
+    t "airvita-agent tourne." "airvita-agent is running."
 else
-    echo "airvita-agent ne semble pas démarré, voir $LOGFILE"
+    t "airvita-agent ne semble pas démarré, voir $LOGFILE" "airvita-agent does not seem to run, see $LOGFILE"
 fi
 echo
-echo "Liste des applications autorisées : $DIR/apps.txt"
-echo "Journal                           : $LOGFILE"
-echo "Pour l'ouvrir maintenant          : open -e \"$DIR/apps.txt\""
+t "Liste des applications autorisées : $DIR/apps.txt" "Allowed applications : $DIR/apps.txt"
+t "Journal                           : $LOGFILE" "Log                  : $LOGFILE"
+t "Pour l'ouvrir maintenant          : open -e \"$DIR/apps.txt\"" "To open it now       : open -e \"$DIR/apps.txt\""
 echo
-echo "Pour mettre les applications en plein écran sur la Vita, airvita-agent doit avoir"
-echo "l'accès Accessibilité : Réglages Système > Confidentialité et sécurité > Accessibilité."
-echo "Après une réinstallation, retire puis remets airvita-agent dans cette liste."
+t "Pour mettre les applications en plein écran sur la Vita, airvita-agent doit avoir" "To put applications full screen on the Vita, airvita-agent needs"
+t "l'accès Accessibilité : Réglages Système > Confidentialité et sécurité > Accessibilité." "Accessibility access: System Settings > Privacy & Security > Accessibility."
+t "Après une réinstallation, retire puis remets airvita-agent dans cette liste." "After a reinstall, remove airvita-agent from this list and add it again."

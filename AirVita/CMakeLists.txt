@@ -169,6 +169,7 @@ add_executable(${PROJECT_NAME}
   src/pad_wifi.c
   src/ui.c
   src/moonlight.c
+  src/i18n.c
 )
 target_include_directories(${PROJECT_NAME} BEFORE PRIVATE
   ${CMAKE_SOURCE_DIR}/src
