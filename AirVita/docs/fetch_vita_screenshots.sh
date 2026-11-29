@@ -13,7 +13,9 @@ port="${FTP_PORT:-1337}"
 out="$(cd "$(dirname "$0")" && pwd)/screenshots/vita"
 mkdir -p "$out"
 
-ftp() { curl -sS --disable-epsv --ftp-method nocwd --connect-timeout 5 --max-time 60 "$@"; }
+# VitaShell lists the current folder whatever LIST is given: change folder first
+# (singlecwd: "CWD /ux0:/picture/SCREENSHOT" then LIST / RETR)
+ftp() { curl -sS --disable-epsv --ftp-method singlecwd --connect-timeout 5 --max-time 30 "$@"; }
 
 # "ls -l" lines of a folder (VitaShell answers LIST, not always NLST).
 # The path goes to VitaShell as "/ux0:/..." ("//" in the URL: absolute path).
