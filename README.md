@@ -1,6 +1,6 @@
 # AirVita
 
-[Français](README.md) · **English**
+[Français](README.fr.md) · **English**
 
 [☕ Support the project](https://buymeacoffee.com/hide1983)
 
