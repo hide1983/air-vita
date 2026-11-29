@@ -2,6 +2,8 @@
 
 **Français** · [English](README.en.md)
 
+[☕ Soutenir le projet](https://buymeacoffee.com/hide1983)
+
 Homebrew PS Vita qui transforme la console en **écran AirPlay pour le Mac** (recopie d'écran avec le son) et en **manette** pour les jeux du Mac.
 
 - **Recopie d'écran** : la Vita apparaît comme un écran AirPlay (« PS Vita ») dans le Centre de contrôle du Mac. Vidéo H.264 décodée par la puce de la Vita, son AAC-ELD / ALAC. On choisit depuis la Vita l'écran du Mac recopié, ou d'en faire un écran séparé.
@@ -36,6 +38,10 @@ bash make_release.sh      # compile le plugin, AirVita, l'agent, le programme de
 ```
 
 Ou séparément : voir [`AirVita/README.md`](AirVita/README.md).
+
+## Soutenir le projet
+
+AirVita est gratuit et libre. Pour soutenir son développement : [☕ buymeacoffee.com/hide1983](https://buymeacoffee.com/hide1983)
 
 ## Licences et origine du code
 

@@ -2,6 +2,8 @@
 
 [Français](README.md) · **English**
 
+[☕ Support the project](https://buymeacoffee.com/hide1983)
+
 PS Vita homebrew (firmware 3.60, HENkaku / Enso, taiHEN) that:
 
 - shows up on the Mac as an **AirPlay display** (Control Center → Screen Mirroring), with sound;

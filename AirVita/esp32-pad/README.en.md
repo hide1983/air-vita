@@ -2,6 +2,8 @@
 
 [Français](README.md) · **English**
 
+[☕ Support the project](https://buymeacoffee.com/hide1983)
+
 A small adapter plugged into a USB port of the Mac. The Mac sees it as a **wired PS4 controller** (DualShock 4, Sony 054C:09CC). The Vita sends it its buttons over **Wi-Fi**: no more Bluetooth, no controller plugin on the Vita, nothing to install on the Mac.
 
 ```

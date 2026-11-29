@@ -2,6 +2,8 @@
 
 **Français** · [English](README.en.md)
 
+[☕ Soutenir le projet](https://buymeacoffee.com/hide1983)
+
 Petit adaptateur branché sur un port USB du Mac. Le Mac le voit comme une **manette PS4 filaire** (DualShock 4, Sony 054C:09CC). La Vita lui envoie ses touches par le **Wi-Fi** : plus de Bluetooth, plus de plugin manette sur la Vita, rien à installer sur le Mac.
 
 ```

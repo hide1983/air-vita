@@ -2,6 +2,8 @@
 
 **Français** · [English](README.en.md)
 
+[☕ Soutenir le projet](https://buymeacoffee.com/hide1983)
+
 Un assistant qui fait **tout** à la place de l'utilisateur :
 
 - trouve la PS Vita sur le Wi-Fi (serveur FTP de VitaShell) ;

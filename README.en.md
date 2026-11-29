@@ -2,6 +2,8 @@
 
 [Français](README.md) · **English**
 
+[☕ Support the project](https://buymeacoffee.com/hide1983)
+
 PS Vita homebrew that turns the console into an **AirPlay display for the Mac** (screen mirroring with sound) and a **controller** for the Mac's games.
 
 - **Screen mirroring**: the Vita shows up as an AirPlay display ("PS Vita") in the Mac's Control Center. H.264 video decoded by the Vita's chip, AAC-ELD / ALAC sound. From the Vita, choose which Mac screen is mirrored, or make it a separate display.
@@ -36,6 +38,10 @@ bash make_release.sh      # builds the plugin, AirVita, the agent, the ESP32-S3 
 ```
 
 Or one by one: see [`AirVita/README.en.md`](AirVita/README.en.md).
+
+## Support the project
+
+AirVita is free and open source. To support its development: [☕ buymeacoffee.com/hide1983](https://buymeacoffee.com/hide1983)
 
 ## Licenses and code origin
 

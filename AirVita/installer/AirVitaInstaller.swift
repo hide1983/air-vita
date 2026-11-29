@@ -2525,6 +2525,17 @@ struct DonePage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
+        GroupBox(L("Soutenir le projet", "Support the project")) {
+            VStack(alignment: .leading, spacing: 8) {
+                LT("AirVita est gratuit. Si tu l'apprécies, tu peux soutenir son développement en offrant un café.",
+                   "AirVita is free. If you like it, you can support its development with a coffee.")
+                Link(L("☕ Offrir un café (buymeacoffee.com/hide1983)", "☕ Buy me a coffee (buymeacoffee.com/hide1983)"),
+                     destination: URL(string: "https://buymeacoffee.com/hide1983")!)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
         Button(L("Quitter l'assistant", "Quit the installer")) { NSApp.terminate(nil) }
     }
 }

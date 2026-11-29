@@ -2,6 +2,8 @@
 
 [Français](README.md) · **English**
 
+[☕ Support the project](https://buymeacoffee.com/hide1983)
+
 An installer that does **everything** for the user:
 
 - finds the PS Vita on the Wi-Fi (VitaShell's FTP server);
