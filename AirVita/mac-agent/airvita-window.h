@@ -65,5 +65,7 @@ int airvita_screen_main(const char *hint, const char *choice, int wait_s);
 /* display id (CGDirectDisplayID) of the Vita, 0 if absent; *mirror_of: the
  * screen in its mirror set, 0 when it is a separate display */
 uint32_t airvita_vita_display(const char *hint, uint32_t *mirror_of);
+/* "airvita-agent --displays": "IDS <id>,<id>,...", every online display */
+int airvita_displays_main(void);
 
 #endif

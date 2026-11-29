@@ -142,7 +142,9 @@ static int find_screen(NSString *hint, CGRect *bounds, NSString **name_out)
         CGRect b = CGDisplayBounds(did);
         printf("# screen \"%s\" %.0fx%.0f at %.0f,%.0f%s\n", name.UTF8String, b.size.width, b.size.height,
                b.origin.x, b.origin.y, CGDisplayIsMain(did) ? " (main)" : "");
-        if (!found && hint.length && [name rangeOfString:hint options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        BOOL by_name = hint.length && ([name rangeOfString:hint options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                                       (name.length >= 3 && [hint rangeOfString:name options:NSCaseInsensitiveSearch].location != NSNotFound));
+        if (!found && by_name) {
             *bounds = b;
             *name_out = name;
             found = 1;
@@ -217,15 +219,39 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
         AXUIElementSetAttributeValue(win, kAXMinimizedAttribute, kCFBooleanFalse);
 
         /* the Vita screen, when the Mac uses it as a separate display */
-        CGRect target_bounds;
+        CGRect target_bounds = CGRectZero;
         NSString *screen_name = nil;
-        NSString *hint = [NSString stringWithUTF8String:screen_hint ? screen_hint : ""];
-        int separate = find_screen(hint, &target_bounds, &screen_name);
+        /* "@<display id>:<name>": the AirPlay screen the mirroring was moved to */
+        CGDirectDisplayID wanted = 0;
+        const char *hint_c = screen_hint ? screen_hint : "";
+        if (hint_c[0] == '@') {
+            char *end = NULL;
+            wanted = (CGDirectDisplayID) strtoul(hint_c + 1, &end, 10);
+            hint_c = end && *end == ':' ? end + 1 : "";
+        }
+        NSString *hint = [NSString stringWithUTF8String:hint_c];
+        int separate = 0;
         CGDirectDisplayID mirrored = 0;
-        if (!separate) {
+        if (wanted && CGDisplayIsOnline(wanted)) {
+            CGDirectDisplayID master = CGDisplayMirrorsDisplay(wanted);
+            printf("# AirPlay screen %u \"%s\"%s\n", wanted, hint.UTF8String,
+                   master ? " (mirroring another screen)" : " (separate display)");
+            if (master) {
+                mirrored = master;                    /* it copies that screen: go there */
+                target_bounds = CGDisplayBounds(master);
+            } else {
+                separate = 1;
+                target_bounds = CGDisplayBounds(wanted);
+                screen_name = hint.length ? hint : @"AirPlay";
+            }
+        } else {
+            if (wanted) printf("# AirPlay screen %u is gone, looking for \"%s\" by name\n", wanted, hint.UTF8String);
+            separate = find_screen(hint, &target_bounds, &screen_name);
+        }
+        if (!separate && !mirrored) {
             /* mirroring: the Vita shows the screen it copies (the main one by default) */
             uint32_t m = 0;
-            if (airvita_vita_display(screen_hint, &m) && m) mirrored = m;
+            if (airvita_vita_display(hint_c, &m) && m) mirrored = m;
             target_bounds = CGDisplayBounds(mirrored ? mirrored : CGMainDisplayID());
         }
 
@@ -265,6 +291,7 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
         CFRelease(win);
 
         const char *where = separate ? screen_name.UTF8String
+                          : wanted && mirrored ? TR("l'écran recopié sur la télé", "the screen mirrored on the TV")
                           : (mirrored && mirrored != CGMainDisplayID()) ? TR("l'écran recopié sur la Vita", "the screen mirrored on the Vita")
                           : TR("l'écran principal (recopié)", "the main screen (mirrored)");
         printf(TR("OK %s sur %s\n", "OK %s on %s\n"), full ? TR("plein écran", "full screen") : TR("agrandie", "enlarged"), where);

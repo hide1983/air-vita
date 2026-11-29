@@ -222,3 +222,17 @@ int airvita_screen_main(const char *hint, const char *choice, int wait_s)
         return 0;
     }
 }
+
+/* "airvita-agent --displays": "IDS <id>,<id>,..." (all online displays, mirrors included) */
+int airvita_displays_main(void)
+{
+    @autoreleasepool {
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        CGDirectDisplayID ids[MAX_DISPLAYS];
+        uint32_t n = online_displays(ids);
+        printf("IDS ");
+        for (uint32_t i = 0; i < n; i++) printf("%s%u", i ? "," : "", ids[i]);
+        printf("\nOK %u\n", n);
+        return 0;
+    }
+}
