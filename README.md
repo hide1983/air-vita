@@ -1,51 +1,51 @@
 # AirVita
 
-**Français** · [English](README.en.md)
+[Français](README.md) · **English**
 
-[☕ Soutenir le projet](https://buymeacoffee.com/hide1983)
+[☕ Support the project](https://buymeacoffee.com/hide1983)
 
-Homebrew PS Vita qui transforme la console en **écran AirPlay pour le Mac** (recopie d'écran avec le son) et en **manette** pour les jeux du Mac.
+PS Vita homebrew that turns the console into an **AirPlay display for the Mac** (screen mirroring with sound) and a **controller** for the Mac's games.
 
-- **Recopie d'écran** : la Vita apparaît comme un écran AirPlay (« PS Vita ») dans le Centre de contrôle du Mac. Vidéo H.264 décodée par la puce de la Vita, son AAC-ELD / ALAC. On choisit depuis la Vita l'écran du Mac recopié, ou d'en faire un écran séparé.
-- **Manette** : en Bluetooth (la Vita se présente comme une manette PS4 ou Pro Controller), ou en Wi-Fi avec l'adaptateur **AirVita Pad** (ESP32-S3 branché sur le Mac, vu comme une manette PS4 filaire).
-- **Pilotage du Mac depuis la Vita** (agent du Mac) : lancer la recopie, ouvrir / fermer des applications, les afficher en plein écran sur la Vita.
-- **Jeu à distance** : client Moonlight intégré à AirVita, avec Sunshine sur le Mac (à la maison ou par Internet).
-- **Installer AirVita** : application Mac qui installe tout sans connaissance technique, y compris la programmation de l'adaptateur ESP32-S3.
-- **Français et anglais** : AirVita (bouton FR | EN du menu), l'agent et l'assistant (sélecteur en bas à gauche) changent de langue à tout moment.
+- **Screen mirroring**: the Vita shows up as an AirPlay display ("PS Vita") in the Mac's Control Center. H.264 video decoded by the Vita's chip, AAC-ELD / ALAC sound. From the Vita, choose which Mac screen is mirrored, or make it a separate display.
+- **Controller**: over Bluetooth (the Vita shows up as a PS4 controller or Pro Controller), or over Wi-Fi with the **AirVita Pad** adapter (ESP32-S3 plugged into the Mac, seen as a wired PS4 controller).
+- **Driving the Mac from the Vita** (Mac agent): start mirroring, open / quit applications, show them full screen on the Vita.
+- **Remote play**: Moonlight client built into AirVita, with Sunshine on the Mac (at home or over the Internet).
+- **AirVita Installer**: Mac application that installs everything without technical knowledge, including programming the ESP32-S3 adapter.
+- **French and English**: AirVita (FR | EN button of the menu), the agent and the installer (picker at the bottom left) switch language at any time.
 
-Testé sur PS Vita en firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell).
+Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell).
 
-## Contenu du dépôt
+## Repository content
 
-| Dossier | Rôle |
+| Folder | Role |
 |---|---|
-| [`AirVita/`](AirVita/README.md) | l'application Vita (récepteur AirPlay, son, manette, menu, client Moonlight) |
-| [`AirVita/mac-agent/`](AirVita/mac-agent) | l'agent du Mac (applications, plein écran, lancement de la recopie, choix de l'écran) |
-| [`AirVita/esp32-pad/`](AirVita/esp32-pad/README.md) | micrologiciel de l'adaptateur manette Wi-Fi (ESP32-S3) |
-| [`AirVita/remote-pad/`](AirVita/remote-pad) | plugin manette pour l'application Moonlight séparée |
-| [`AirVita/installer/`](AirVita/installer/README.md) | l'assistant d'installation pour Mac et le script qui fabrique la version à distribuer |
-| [`vita-ns-controller/`](vita-ns-controller/README.md) | le plugin noyau de manette Bluetooth (version modifiée, voir plus bas) |
+| [`AirVita/`](AirVita/README.en.md) | the Vita application (AirPlay receiver, sound, controller, menu, Moonlight client) |
+| [`AirVita/mac-agent/`](AirVita/mac-agent) | the Mac agent (applications, full screen, starting mirroring, screen choice) |
+| [`AirVita/esp32-pad/`](AirVita/esp32-pad/README.en.md) | firmware of the Wi-Fi controller adapter (ESP32-S3) |
+| [`AirVita/remote-pad/`](AirVita/remote-pad) | controller plugin for the separate Moonlight application |
+| [`AirVita/installer/`](AirVita/installer/README.en.md) | the Mac installer and the script that makes the version to distribute |
+| [`vita-ns-controller/`](vita-ns-controller/README.md) | the Bluetooth controller kernel plugin (modified version, see below) |
 
-## Installation rapide
+## Quick install
 
-**Pour tout le monde** : télécharger l'assistant « Installer AirVita » (onglet *Releases*) et suivre ses étapes.
+**For everyone**: download the "Installer AirVita" app (*Releases* tab) and follow its steps.
 
-**Pour compiler** (VitaSDK, outils de développement d'Apple) :
+**To build** (VitaSDK, Apple developer tools):
 
 ```sh
 cd AirVita/installer
-bash make_release.sh      # compile le plugin, AirVita, l'agent, le programme de l'ESP32-S3 et l'assistant
+bash make_release.sh      # builds the plugin, AirVita, the agent, the ESP32-S3 firmware and the installer
 ```
 
-Ou séparément : voir [`AirVita/README.md`](AirVita/README.md).
+Or one by one: see [`AirVita/README.en.md`](AirVita/README.en.md).
 
-## Soutenir le projet
+## Support the project
 
-AirVita est gratuit et libre. Pour soutenir son développement : [☕ buymeacoffee.com/hide1983](https://buymeacoffee.com/hide1983)
+AirVita is free and open source. To support its development: [☕ buymeacoffee.com/hide1983](https://buymeacoffee.com/hide1983)
 
-## Licences et origine du code
+## Licenses and code origin
 
-- **AirVita** : GPL-3.0 (voir [`LICENSE`](LICENSE)). Il contient une copie modifiée de la bibliothèque AirPlay d'[UxPlay](https://github.com/FDH2/UxPlay) (GPL-3.0) dans `AirVita/uxplay_lib/`, ainsi que [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) et la `libgamestream` de [moonlight-embedded](https://github.com/moonlight-stream/moonlight-embedded) (GPL-3.0) dans `AirVita/third_party/`.
-- **vita-ns-controller** : licence MIT ([`vita-ns-controller/LICENSE`](vita-ns-controller/LICENSE)), d'après [kyokuheishin/vita-ns-controller](https://github.com/kyokuheishin/vita-ns-controller). Modifications : émulation DualShock 4 Bluetooth (`protocol/ds4.c`), lecture des touches par le noyau, prise en charge d'AirVita, délais de reconnexion et journal horodaté.
+- **AirVita**: GPL-3.0 (see [`LICENSE`](LICENSE)). It contains a modified copy of the AirPlay library of [UxPlay](https://github.com/FDH2/UxPlay) (GPL-3.0) in `AirVita/uxplay_lib/`, as well as [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) and the `libgamestream` of [moonlight-embedded](https://github.com/moonlight-stream/moonlight-embedded) (GPL-3.0) in `AirVita/third_party/`.
+- **vita-ns-controller**: MIT license ([`vita-ns-controller/LICENSE`](vita-ns-controller/LICENSE)), based on [kyokuheishin/vita-ns-controller](https://github.com/kyokuheishin/vita-ns-controller). Changes: Bluetooth DualShock 4 emulation (`protocol/ds4.c`), kernel-side button reading, AirVita support, reconnection delays and timestamped log.
 
-Projet non affilié à Sony ni à Apple. PlayStation, PS Vita et DualShock sont des marques de Sony Interactive Entertainment ; AirPlay et macOS sont des marques d'Apple.
+Not affiliated with Sony or Apple. PlayStation, PS Vita and DualShock are trademarks of Sony Interactive Entertainment; AirPlay and macOS are trademarks of Apple.
