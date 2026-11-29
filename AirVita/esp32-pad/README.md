@@ -92,3 +92,5 @@ L'adaptateur retient la **première Vita** qui lui parle et ignore les autres. P
 ## Dépannage
 
 Les messages de la carte s'affichent dans *Outils > Moniteur série* (115200 bauds, prise UART) : connexion Wi-Fi, recherches de la Vita, demandes du Mac (`feature 0x..`), compteurs de paquets.
+
+Une touche maintenue reste appuyée : la Vita envoie son état 100 fois par seconde, et la carte ne relâche tout qu'après 900 ms sans message (`PAD_FAILSAFE_MS` dans `config.h`). La ligne `AVPAD-STATUS` donne `gaps` (silences de plus de 100 ms) et `maxgap` (le plus long, en ms) : si `maxgap` dépasse 900, le Wi-Fi est trop chargé (rapproche la Vita de la box, ou baisse la qualité de la recopie).

@@ -92,3 +92,5 @@ The adapter remembers the **first Vita** that talks to it and ignores the others
 ## Troubleshooting
 
 The board's messages show in *Tools > Serial Monitor* (115200 baud, UART port): Wi-Fi connection, searches from the Vita, requests from the Mac (`feature 0x..`), packet counters.
+
+A held button stays held: the Vita sends its state 100 times a second, and the board only releases everything after 900 ms without a message (`PAD_FAILSAFE_MS` in `config.h`). The `AVPAD-STATUS` line gives `gaps` (silences longer than 100 ms) and `maxgap` (the longest, in ms): if `maxgap` goes over 900, the Wi-Fi is too busy (move the Vita closer to the router, or lower the mirroring quality).

@@ -223,6 +223,7 @@ static int wifi_fail_kind()
 static uint8_t report_counter;
 static uint16_t sensor_timestamp;
 static uint32_t packets_ok, packets_rejected, reports_sent, outputs_received;
+static uint32_t gaps, max_gap_ms;   /* silences of the Vita longer than 100 ms (diagnosis) */
 
 class DS4Device : public USBHIDDevice {
 public:
@@ -447,6 +448,12 @@ static void handle_data()
         bool fresh = !have_state || now - last_packet_ms > PAD_FAILSAFE_MS ||
                      (int32_t) (p.seq - last_seq) > 0;
         if (!fresh) continue;
+        if (have_state && now - last_packet_ms > 100) {
+            uint32_t gap = now - last_packet_ms;
+            gaps++;
+            if (gap > max_gap_ms) max_gap_ms = gap;
+            if (gap >= PAD_FAILSAFE_MS) Serial.printf("no packet for %u ms: buttons were released\n", (unsigned) gap);
+        }
         state = p;
         have_state = true;
         last_seq = p.seq;
@@ -619,11 +626,12 @@ void loop()
             else if (kind == WIFI_FAIL_PASSWORD) w = "mot de passe refusé";
         }
         Serial.printf("AVPAD-STATUS wifi=\"%s\" (%s) ssid=\"%s\" ip=%s rssi=%d usb=%d vita=%d paired=%d "
-                      "packets=%u rejected=%u name=\"%s\"\n",
+                      "packets=%u rejected=%u gaps=%u maxgap=%u name=\"%s\"\n",
                       w, cfg_from_installer ? "installer" : "config.h", cfg_ssid,
                       wifi == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "-",
                       wifi == WL_CONNECTED ? (int) WiFi.RSSI() : 0, HID.ready() ? 1 : 0, alive ? 1 : 0,
-                      paired ? 1 : 0, (unsigned) packets_ok, (unsigned) packets_rejected, cfg_name);
+                      paired ? 1 : 0, (unsigned) packets_ok, (unsigned) packets_rejected, (unsigned) gaps,
+                      (unsigned) max_gap_ms, cfg_name);
     }
 
     /* hold BOOT 3 s: forget the paired Vita */

@@ -17,8 +17,10 @@
 #define PAD_DATA_PORT      47820   /* touches envoyées par la Vita */
 #define PAD_DISCOVERY_PORT 47821   /* recherche de l'adaptateur par la Vita */
 
-/* Sans message de la Vita pendant ce temps, toutes les touches sont relâchées */
-#define PAD_FAILSAFE_MS 400
+/* Sans message de la Vita pendant ce temps, toutes les touches sont relâchées.
+ * La Vita envoie 100 paquets par seconde : un trou plus court (Wi-Fi chargé par
+ * la recopie) garde la touche appuyée au lieu de la relâcher puis la rappuyer. */
+#define PAD_FAILSAFE_MS 900
 
 /* Bouton BOOT de la carte : le maintenir 3 s oublie la Vita associée */
 #define PAD_RESET_PIN 0
