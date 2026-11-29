@@ -702,7 +702,7 @@ static void draw_overlay(vita2d_pgf *font, const char *ip, int gate_ok, uint8_t 
                   0, pair_queued, -1, progress);
     }
     draw_tile(font, &buttons[BTN_APPS], TR("Applis du Mac", "Mac apps"), TR("Ouvrir · afficher · fermer", "Open · show · quit"), 0, 0, -1, 0.0f);
-    draw_tile(font, &buttons[BTN_REMOTE], TR("Jouer à distance", "Remote play"), TR("Jeux du Mac (Sunshine)", "Mac games (Sunshine)"), 0, 0, -1, 0.0f);
+    draw_tile(font, &buttons[BTN_REMOTE], TR("Jouer à distance", "Remote play"), TR("Sunshine · expérimental", "Sunshine · experimental"), 0, 0, -1, 0.0f);
     if (mirroring) {
         draw_tile(font, &buttons[BTN_HIDE], TR("Masquer", "Hide"), TR("Toucher l'écran : menu", "Touch the screen: menu"), 0, 0, -1, 0.0f);
     } else {
@@ -1019,7 +1019,10 @@ static void draw_moonlight_page(vita2d_pgf *font, int internet, unsigned int exi
     int count = st == ML_READY ? ml_get_apps(list, ML_MAX_APPS, &current) : 0;
 
     ui_background(0);
-    ui_text_bold(font, 40, 66, 1.3f, UI_TEXT, TR("Jouer avec Sunshine", "Play with Sunshine"));
+    const char *ml_title = TR("Jouer avec Sunshine", "Play with Sunshine");
+    ui_text_bold(font, 40, 66, 1.3f, UI_TEXT, ml_title);
+    /* remote play is still experimental */
+    ui_pill(font, 40 + ui_text_width(font, 1.3f, ml_title) + 18, 40, 200, UI_WARN, TR("Expérimental", "Experimental"));
     if (internet) snprintf(addr, sizeof(addr), "%s", cfg.internet_host);
     else if (!ml_home_address(addr, sizeof(addr))) snprintf(addr, sizeof(addr), TR("Mac pas encore trouvé", "Mac not found yet"));
     snprintf(line, sizeof(line), "%s  ·  %s", internet ? TR("Par Internet", "Over the Internet") : TR("Mac de la maison", "Mac at home"), addr[0] ? addr : TR("adresse de la box à régler dans l'assistant", "set the router address in the installer"));

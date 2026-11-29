@@ -12,7 +12,7 @@ Un assistant qui fait **tout** à la place de l'utilisateur :
 - envoie les **réglages** d'AirVita (nom de l'écran, son, manette Bluetooth ou Wi-Fi, recopie automatique) ;
 - installe et démarre l'**agent du Mac**, et ouvre le bon panneau de Réglages Système pour l'autoriser ;
 - programme l'**adaptateur manette Wi-Fi** (ESP32-S3) branché en USB : programme + Wi-Fi, ou seulement le Wi-Fi ;
-- prépare le **jeu à distance** (Sunshine, Moonlight, ports de la box).
+- prépare le **jeu à distance** (Sunshine, Moonlight, ports de la box), encore expérimental.
 
 L'utilisateur n'a besoin ni de VitaSDK, ni du Terminal, ni d'un client FTP : tout est compris dans l'application.
 

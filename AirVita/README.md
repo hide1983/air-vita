@@ -9,7 +9,7 @@ Homebrew PS Vita (firmware 3.60, HENkaku / Enso, taiHEN) qui :
 - se fait voir par le Mac comme un **écran AirPlay** (Centre de contrôle → Recopie de l'écran), avec le son ;
 - envoie les boutons de la Vita au Mac comme une **manette** : en Bluetooth (plugin noyau `vita-ns-controller`, vu comme une manette PS4) ou en Wi-Fi avec l'adaptateur **AirVita Pad** (ESP32-S3) ;
 - pilote le Mac grâce à l'**agent du Mac** : lancer la recopie, choisir l'écran recopié, ouvrir / fermer des applications et les mettre en plein écran sur la Vita ;
-- joue aux jeux du Mac **à distance** avec un client Moonlight intégré (Sunshine sur le Mac).
+- joue aux jeux du Mac **à distance** avec un client Moonlight intégré (Sunshine sur le Mac), *expérimental*.
 
 La partie AirPlay est un portage de la bibliothèque d'UxPlay (`uxplay_lib/`, avec des correctifs pour la Vita). La vidéo H.264 est décodée par le décodeur matériel de la console.
 
@@ -35,7 +35,7 @@ La partie AirPlay est un portage de la bibliothèque d'UxPlay (`uxplay_lib/`, av
 | **Mac** | **macOS 13 Ventura** ou plus récent, Apple Silicon ou Intel, sur le **même réseau** que la Vita |
 | **Agent du Mac** | l'accès **Accessibilité** (Réglages Système > Confidentialité et sécurité), donné une fois |
 | **Adaptateur Wi-Fi** (facultatif) | une carte **ESP32-S3 avec USB natif** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…) et un Wi-Fi **2,4 GHz** (box Wi-Fi 7 : désactiver le 802.11be) |
-| **Jeu à distance** (facultatif) | [Sunshine](https://github.com/LizardByte/Sunshine) sur le Mac ; hors de la maison, une box qui redirige les ports (ou UPnP) |
+| **Jeu à distance** (facultatif, expérimental) | [Sunshine](https://github.com/LizardByte/Sunshine) sur le Mac ; hors de la maison, une box qui redirige les ports (ou UPnP) |
 | **Compiler soi-même** | [VitaSDK](https://vitasdk.org), outils de développement d'Apple, cmake, environ 2 Go libres (programme de l'ESP32 compris) : `make_release.sh` installe ce qui manque |
 
 ## Langue
@@ -173,6 +173,8 @@ Journal : `~/Library/Logs/airvita-agent.log`. Désinstaller : `./uninstall.sh`.
 La Vita trouve le Mac grâce à la connexion AirPlay ; sans recopie en cours, elle le cherche sur le réseau. On peut aussi forcer l'adresse avec `mac_ip=`.
 
 ## Jouer à distance (Moonlight + Sunshine)
+
+> **Expérimental.** Le jeu à distance par Sunshine en est encore à ses débuts : appairage, image, son ou touches peuvent ne pas marcher sur toutes les installations. Les rapports de bugs sont les bienvenus (issues sur GitHub, avec `ux0:data/AirVita/log.txt`).
 
 La recopie AirPlay ne marche que sur le réseau de la maison (c'est le Mac qui se connecte à la Vita). Pour jouer aux jeux du Mac, à la maison ou ailleurs (4G, autre Wi-Fi) :
 

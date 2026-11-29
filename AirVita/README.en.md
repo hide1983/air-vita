@@ -9,7 +9,7 @@ PS Vita homebrew (firmware 3.60, HENkaku / Enso, taiHEN) that:
 - shows up on the Mac as an **AirPlay display** (Control Center → Screen Mirroring), with sound;
 - sends the Vita's buttons to the Mac as a **controller**: over Bluetooth (`vita-ns-controller` kernel plugin, seen as a PS4 controller) or over Wi-Fi with the **AirVita Pad** adapter (ESP32-S3);
 - drives the Mac through the **Mac agent**: start mirroring, choose the mirrored screen, open / quit applications and put them full screen on the Vita;
-- plays the Mac's games **remotely** with a built-in Moonlight client (Sunshine on the Mac).
+- plays the Mac's games **remotely** with a built-in Moonlight client (Sunshine on the Mac), *experimental*.
 
 The AirPlay part is a port of the UxPlay library (`uxplay_lib/`, with fixes for the Vita). H.264 video is decoded by the console's hardware decoder.
 
@@ -35,7 +35,7 @@ The AirPlay part is a port of the UxPlay library (`uxplay_lib/`, with fixes for 
 | **Mac** | **macOS 13 Ventura** or later, Apple Silicon or Intel, on the **same network** as the Vita |
 | **Mac agent** | the **Accessibility** permission (System Settings > Privacy & Security), given once |
 | **Wi-Fi adapter** (optional) | an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…) and a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off) |
-| **Remote play** (optional) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
+| **Remote play** (optional, experimental) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
 | **Building it yourself** | [VitaSDK](https://vitasdk.org), Apple developer tools, cmake, about 2 GB free (ESP32 firmware included): `make_release.sh` installs what is missing |
 
 ## Language
@@ -173,6 +173,8 @@ Log: `~/Library/Logs/airvita-agent.log`. Uninstall: `./uninstall.sh`.
 The Vita finds the Mac through the AirPlay connection; without mirroring, it looks for it on the network. The address can also be forced with `mac_ip=`.
 
 ## Remote play (Moonlight + Sunshine)
+
+> **Experimental.** Remote play through Sunshine is still at an early stage: pairing, picture, sound or buttons may not work on every setup. Bug reports are welcome (GitHub issues, with `ux0:data/AirVita/log.txt`).
 
 AirPlay mirroring only works on the home network (the Mac connects to the Vita). To play the Mac's games, at home or elsewhere (4G, another Wi-Fi):
 

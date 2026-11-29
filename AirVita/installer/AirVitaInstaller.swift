@@ -2359,7 +2359,21 @@ struct RemotePage: View {
     @State private var sunshineInstalled = RemotePlay.sunshineInstalled
 
     var body: some View {
-        LT("Jouer à distance (facultatif)", "Remote play (optional)").font(.largeTitle.bold())
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            LT("Jouer à distance (facultatif)", "Remote play (optional)").font(.largeTitle.bold())
+            Text(L("EXPÉRIMENTAL", "EXPERIMENTAL"))
+                .font(.caption.bold())
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(Color.orange.opacity(0.25)))
+                .foregroundColor(.orange)
+        }
+        Label {
+            LT("Le jeu à distance avec Sunshine est encore **expérimental** : appairage, image, son et touches peuvent ne pas marcher partout. Les retours sont les bienvenus (issues sur GitHub).",
+               "Remote play with Sunshine is still **experimental**: pairing, picture, sound and buttons may not work everywhere. Feedback is welcome (GitHub issues).")
+        } icon: {
+            Image(systemName: "exclamationmark.triangle").foregroundColor(.orange)
+        }
+        .fixedSize(horizontal: false, vertical: true)
         LT("Pour jouer aux jeux du Mac, à la maison ou ailleurs (4G, autre Wi-Fi). L'image vient de **Sunshine** sur le Mac ; AirVita la reçoit lui-même (tuile « Jouer à distance »), l'application Moonlight reste disponible en secours. Les boutons passent par la manette Bluetooth à la maison, ou par l'adaptateur **AirVita Pad** (ESP32-S3) branché au Mac.", "To play the Mac's games, at home or elsewhere (4G, another Wi-Fi). The picture comes from **Sunshine** on the Mac; AirVita receives it itself (\"Remote play\" tile), the Moonlight app stays available as a fallback. The buttons go through the Bluetooth controller at home, or through the **AirVita Pad** adapter (ESP32-S3) plugged into the Mac.")
             .fixedSize(horizontal: false, vertical: true)
 

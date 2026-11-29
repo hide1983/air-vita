@@ -12,7 +12,7 @@ An installer that does **everything** for the user:
 - sends AirVita's **settings** (screen name, sound, Bluetooth or Wi-Fi controller, automatic mirroring, language);
 - installs and starts the **Mac agent**, and opens the right System Settings panel to allow it;
 - programs the **Wi-Fi controller adapter** (ESP32-S3) plugged in over USB: firmware + Wi-Fi, or the Wi-Fi only;
-- prepares **remote play** (Sunshine, Moonlight, router ports).
+- prepares **remote play** (Sunshine, Moonlight, router ports), still experimental.
 
 The user needs neither VitaSDK, nor the Terminal, nor an FTP client: everything is inside the application.
 

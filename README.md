@@ -9,7 +9,7 @@ PS Vita homebrew that turns the console into an **AirPlay display for the Mac** 
 - **Screen mirroring**: the Vita shows up as an AirPlay display ("PS Vita") in the Mac's Control Center. H.264 video decoded by the Vita's chip, AAC-ELD / ALAC sound. From the Vita, choose which Mac screen is mirrored, or make it a separate display.
 - **Controller**: over Bluetooth (the Vita shows up as a PS4 controller or Pro Controller), or over Wi-Fi with the **AirVita Pad** adapter (ESP32-S3 plugged into the Mac, seen as a wired PS4 controller).
 - **Driving the Mac from the Vita** (Mac agent): start mirroring, open / quit applications, show them full screen on the Vita.
-- **Remote play**: Moonlight client built into AirVita, with Sunshine on the Mac (at home or over the Internet).
+- **Remote play** (*experimental*): Moonlight client built into AirVita, with Sunshine on the Mac (at home or over the Internet).
 - **AirVita Installer**: Mac application that installs everything without technical knowledge, including programming the ESP32-S3 adapter.
 - **French and English**: AirVita (FR | EN button of the menu), the agent and the installer (picker at the bottom left) switch language at any time.
 
@@ -37,7 +37,7 @@ Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) and a
 | **Mac** | **macOS 13 Ventura** or later, Apple Silicon or Intel, on the **same network** as the Vita |
 | **Mac agent** | the **Accessibility** permission (System Settings > Privacy & Security), given once |
 | **Wi-Fi adapter** (optional) | an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…) and a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off) |
-| **Remote play** (optional) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
+| **Remote play** (optional, experimental) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
 | **Building it yourself** | [VitaSDK](https://vitasdk.org), Apple developer tools, cmake, about 2 GB free (ESP32 firmware included): `make_release.sh` installs what is missing |
 
 ## Repository content
