@@ -5,8 +5,7 @@
 # through VitaShell's FTP server (open VitaShell and press SELECT).
 #
 #   bash fetch_vita_screenshots.sh 192.168.1.73 [folder on the Vita]
-# Folder: ux0:/picture/SCREENSHOT/ (or ux0:/pictures/SCREENSHOT/), with one
-# subfolder per application.
+# Folder: ux0:/picture/SCREENSHOT/, with one subfolder per application.
 set -uo pipefail
 ip="${1:?usage: $0 <Vita IP address shown by VitaShell> [folder, e.g. ux0:/picture/SCREENSHOT/]}"
 folder="${2:-}"
@@ -31,11 +30,14 @@ if [ -n "$folder" ]; then
     case "$folder" in */) ;; *) folder="$folder/" ;; esac
     case "$folder" in ux0:/*) ;; ux0:*) folder="ux0:/${folder#ux0:}" ;; esac
 fi
-for b in $folder "ux0:/picture/SCREENSHOT/" "ux0:/pictures/SCREENSHOT/" "ux0:/picture/" "ux0:/pictures/"; do
-    if list_dir "$b" >/dev/null 2>&1; then base="$b"; break; fi
+# VitaShell may answer an empty list for a folder that does not exist: keep
+# the first folder that has something in it
+for b in $folder "ux0:/picture/SCREENSHOT/" "ux0:/picture/"; do
+    if [ -n "$(list_dir "$b" 2>/dev/null | names)" ]; then base="$b"; break; fi
+    echo "  nothing in $b"
 done
 if [ -z "$base" ]; then
-    echo "No screenshot folder found (ux0:/picture/SCREENSHOT/, ux0:/pictures/SCREENSHOT/)."
+    echo "No screenshot found in ux0:/picture/SCREENSHOT/ (take some with PS + START)."
     echo "Give it as second argument, e.g.: $0 $ip ux0:/picture/SCREENSHOT/"
     exit 1
 fi
