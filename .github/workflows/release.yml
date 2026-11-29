@@ -63,9 +63,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
+          # a release deleted then published again with the same tag: an older
+          # run must not attach files built from another commit
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha 2>/dev/null || true)"
+          if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+            echo "::warning::Tag $TAG now points to ${tag_sha:-nothing}, this run built $GITHUB_SHA: files not attached."
+            exit 0
+          fi
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::warning::Release $TAG no longer exists: files not attached."
+            exit 0
+          fi
+          # replace the files of the release by this run's ones
+          for old in $(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); do
+            [ -f "release/$old" ] || gh release delete-asset "$TAG" "$old" -y -R "$GITHUB_REPOSITORY"
+          done
           gh release upload "$TAG" release/* --clobber -R "$GITHUB_REPOSITORY"
-          body="$(gh release view "$TAG" --json body -q .body -R "$GITHUB_REPOSITORY")"
-          case "$body" in *"gh attestation verify"*) exit 0 ;; esac
-          printf '%s\n\n---\n**Verify the files**: built by GitHub Actions from commit `%s` ([run](%s/%s/actions/runs/%s)).\n\n```sh\ngh attestation verify <file> -R %s\nshasum -a 256 -c SHA256SUMS.txt\n```\n' \
-            "$body" "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_REPOSITORY" > notes.md
+          # notes: the "Verify the files" block of this run, replacing an older one
+          gh release view "$TAG" --json body -q .body -R "$GITHUB_REPOSITORY" > body.md
+          awk '/^---$/ && !skip { hold = $0; next } hold != "" { if ($0 ~ /^\*\*Verify the files\*\*/) { skip = 1; fences = 0; hold = ""; next } print hold; hold = "" } skip { if ($0 ~ /^```/ && ++fences == 2) skip = 0; next } { print } END { if (hold != "") print hold }' body.md > notes.md
+          sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' notes.md
+          printf '\n---\n**Verify the files**: built by GitHub Actions from commit `%s` ([run](%s/%s/actions/runs/%s)).\n\n```sh\ngh attestation verify <file> -R %s\nshasum -a 256 -c SHA256SUMS.txt\n```\n' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_REPOSITORY" >> notes.md
           gh release edit "$TAG" --notes-file notes.md -R "$GITHUB_REPOSITORY"
