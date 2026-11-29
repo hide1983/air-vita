@@ -15,6 +15,19 @@ PS Vita homebrew that turns the console into an **AirPlay display for the Mac** 
 
 Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) and a recent macOS.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Menu (mirroring, controller, sound)](AirVita/docs/screenshots/vita-menu.jpg) | ![Mac screen to mirror](AirVita/docs/screenshots/vita-screens.jpg) |
+| Menu (mirroring, controller, sound) | Mac screen to mirror |
+| ![Move the mirroring to another AirPlay screen](AirVita/docs/screenshots/vita-airplay.jpg) | ![Favorite Mac apps](AirVita/docs/screenshots/vita-apps.jpg) |
+| Move the mirroring to another AirPlay screen | Favorite Mac apps |
+| ![Open apps: show full screen on the Vita](AirVita/docs/screenshots/vita-apps-open.jpg) | ![Open apps: quit](AirVita/docs/screenshots/vita-apps-quit.jpg) |
+| Open apps: show full screen on the Vita | Open apps: quit |
+| ![Remote play (Sunshine + built-in Moonlight)](AirVita/docs/screenshots/vita-remote-play.jpg) | ![A Mac game streamed to the Vita](AirVita/docs/screenshots/vita-remote-play-menu.jpg) |
+| Remote play (Sunshine + built-in Moonlight) | A Mac game streamed to the Vita |
+
 ## Minimum requirements
 
 | For | You need |

@@ -16,3 +16,6 @@ log.txt
 
 # arduino-cli downloaded by make_release.sh
 AirVita/installer/.tools/
+
+# raw screenshots fetched from the Vita (not redacted)
+AirVita/docs/screenshots/vita/

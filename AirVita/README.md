@@ -13,6 +13,19 @@ Homebrew PS Vita (firmware 3.60, HENkaku / Enso, taiHEN) qui :
 
 La partie AirPlay est un portage de la bibliothèque d'UxPlay (`uxplay_lib/`, avec des correctifs pour la Vita). La vidéo H.264 est décodée par le décodeur matériel de la console.
 
+## Captures d'écran
+
+| | |
+|---|---|
+| ![Menu (recopie, manette, son)](docs/screenshots/vita-menu.jpg) | ![Écran du Mac recopié](docs/screenshots/vita-screens.jpg) |
+| Menu (recopie, manette, son) | Écran du Mac recopié |
+| ![Passer la recopie sur un autre écran AirPlay](docs/screenshots/vita-airplay.jpg) | ![Applications favorites du Mac](docs/screenshots/vita-apps.jpg) |
+| Passer la recopie sur un autre écran AirPlay | Applications favorites du Mac |
+| ![Applications ouvertes : plein écran sur la Vita](docs/screenshots/vita-apps-open.jpg) | ![Applications ouvertes : fermer](docs/screenshots/vita-apps-quit.jpg) |
+| Applications ouvertes : plein écran sur la Vita | Applications ouvertes : fermer |
+| ![Jeu à distance (Sunshine + Moonlight intégré)](docs/screenshots/vita-remote-play.jpg) | ![Un jeu du Mac sur la Vita](docs/screenshots/vita-remote-play-menu.jpg) |
+| Jeu à distance (Sunshine + Moonlight intégré) | Un jeu du Mac sur la Vita |
+
 ## Prérequis minimums
 
 | Pour | Il faut |

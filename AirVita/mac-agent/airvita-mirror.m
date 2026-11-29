@@ -260,8 +260,11 @@ static NSString *device_name(AXUIElementRef el)
     if (![str_attr(el, kAXRoleAttribute) isEqualToString:@"AXCheckBox"]) return nil;
     NSString *ident = str_attr(el, AX_ID);
     if (![ident hasPrefix:DEVICE_PREFIX]) return nil;
-    NSString *name = [ident substringFromIndex:DEVICE_PREFIX.length];
-    if (!name.length) name = str_attr(el, kAXDescriptionAttribute) ?: str_attr(el, kAXTitleAttribute);
+    /* the identifier ends with a device id ("AirPlay:68:FC:...", "Sidecar:<uuid>"):
+     * the name shown in Control Center is the description or the title */
+    NSString *name = str_attr(el, kAXDescriptionAttribute);
+    if (!name.length) name = str_attr(el, kAXTitleAttribute);
+    if (!name.length) name = [ident substringFromIndex:DEVICE_PREFIX.length];
     return name.length ? name : nil;
 }
 
