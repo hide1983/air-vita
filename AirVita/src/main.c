@@ -553,8 +553,8 @@ static const button_t screen_buttons[SCB_COUNT] = {
 };
 
 /* "Autre écran AirPlay" page: same grid as the screens */
-enum { APB_REFRESH = 0, APB_BACK, APB_COUNT };
-static const button_t airplay_buttons[APB_COUNT] = {
+enum { AIRB_REFRESH = 0, AIRB_BACK, AIRB_COUNT };
+static const button_t airplay_buttons[AIRB_COUNT] = {
     { 40, 424, 280, 64, "Actualiser" },
     { 640, 424, 280, 64, "Retour" },
 };
@@ -939,8 +939,8 @@ static void draw_airplay_page(vita2d_pgf *font, unsigned int exit_hold)
         }
     }
 
-    draw_button(font, &airplay_buttons[APB_REFRESH], TR("Actualiser", "Refresh"), UI_TILE);
-    draw_button(font, &airplay_buttons[APB_BACK], TR("Retour", "Back"), UI_TILE);
+    draw_button(font, &airplay_buttons[AIRB_REFRESH], TR("Actualiser", "Refresh"), UI_TILE);
+    draw_button(font, &airplay_buttons[AIRB_BACK], TR("Retour", "Back"), UI_TILE);
     draw_exit_bar(font, exit_hold);
 }
 
@@ -1352,9 +1352,9 @@ int main(void)
                         button_t b = { SCR_X(i), SCR_Y(i), SCR_W, SCR_H, NULL };
                         if (point_in(&b, x, y) && !list[i].on) mac_remote_request_airplay(list[i].name);
                     }
-                    if (point_in(&airplay_buttons[APB_REFRESH], x, y)) mac_remote_request_airplays();
+                    if (point_in(&airplay_buttons[AIRB_REFRESH], x, y)) mac_remote_request_airplays();
                 }
-                if (!front_latched && point_in(&airplay_buttons[APB_BACK], x, y)) {
+                if (!front_latched && point_in(&airplay_buttons[AIRB_BACK], x, y)) {
                     airplay_page = 0;
                     mac_remote_request_screens();
                 }
