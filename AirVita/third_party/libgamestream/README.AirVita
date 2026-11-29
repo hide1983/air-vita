@@ -1,0 +1,9 @@
+libgamestream from moonlight-embedded (https://github.com/moonlight-stream/moonlight-embedded,
+commit 33142e58ebd576085a076f4ce24881d20b3c4ef5, GPL-3.0), used by AirVita's built-in
+Moonlight client. Only the files needed on the Vita are kept (no Avahi discovery, no SPS
+fixups). AirVita changes:
+ - uuid/uuid.h: libuuid replacement (random version-4 UUIDs from OpenSSL)
+ - vita_compat.h: forced include (PATH_MAX)
+ - http.c: one reused curl handle, connect/total timeouts
+ - client.c: hex_to_bytes() without sscanf("%2hhx") (not handled by the Vita's newlib:
+   pairing failed with "MITM attack detected"); "server certificate unreadable" told apart

@@ -18,6 +18,8 @@
 #include <psp2/power.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#include <psp2/appmgr.h>
 #include <vita2d.h>
 
 #include <openssl/rand.h>
@@ -33,7 +35,9 @@
 #include "video_vita.h"
 #include "audio_vita.h"
 #include "mac_remote.h"
+#include "moonlight.h"
 #include "pad_wifi.h"
+#include "ui.h"
 #include "vita_net.h"
 #include "vita_compat.h"
 
@@ -41,13 +45,6 @@
 #define KEYFILE_PATH  AIRVITA_DATA_DIR "/airplay.pem"
 
 #define COLOR_BG      RGBA8(0, 0, 0, 255)
-#define COLOR_PANEL   RGBA8(20, 26, 38, 225)
-#define COLOR_BUTTON  RGBA8(45, 55, 72, 255)
-#define COLOR_ACTIVE  RGBA8(26, 132, 220, 255)
-#define COLOR_OK      RGBA8(28, 176, 112, 255)
-#define COLOR_WARN    RGBA8(230, 160, 40, 255)
-#define COLOR_TEXT    RGBA8(242, 246, 255, 255)
-#define COLOR_MUTED   RGBA8(170, 183, 204, 255)
 
 #define HOLD_FRAMES   120  /* 2 seconds at 60 Hz */
 
@@ -71,6 +68,13 @@ typedef struct {
     int auto_mirror;    /* ask the Mac agent to start mirroring when AirVita starts */
     int pad_wifi;       /* controller through the AirVita Pad adapter instead of Bluetooth */
     char pad_ip[32];    /* optional: fixed address of the adapter */
+    char moonlight_id[16]; /* "Jouer à distance": title id of Moonlight */
+    char internet_host[128]; /* remote_pad_host: the home box seen from the Internet */
+    int stream_fps;        /* built-in Moonlight client */
+    int stream_bitrate;    /* kb/s at home */
+    int stream_bitrate_internet;
+    int stream_gamepad;    /* also send the buttons to Sunshine (no gamepad on macOS today) */
+    char extra[1024];   /* other lines (remote_pad_host...), kept as they are */
 } config_t;
 
 static config_t cfg;
@@ -92,6 +96,13 @@ static void config_defaults(void)
     cfg.auto_mirror = 0;
     cfg.pad_wifi = 0;
     cfg.pad_ip[0] = 0;
+    snprintf(cfg.moonlight_id, sizeof(cfg.moonlight_id), "XYZZ00002");
+    cfg.internet_host[0] = 0;
+    cfg.stream_fps = 60;
+    cfg.stream_bitrate = 8000;
+    cfg.stream_bitrate_internet = 3000;
+    cfg.stream_gamepad = 0;
+    cfg.extra[0] = 0;
 }
 
 static void config_load(void)
@@ -122,6 +133,20 @@ static void config_load(void)
         else if (!strcmp(key, "pad_ip")) snprintf(cfg.pad_ip, sizeof(cfg.pad_ip), "%s", val);
         else if (!strcmp(key, "swap_l")) cfg.options = (cfg.options & ~VITA_NS_TOUCH_SWAP_LEFT) | (atoi(val) ? VITA_NS_TOUCH_SWAP_LEFT : 0);
         else if (!strcmp(key, "swap_r")) cfg.options = (cfg.options & ~VITA_NS_TOUCH_SWAP_RIGHT) | (atoi(val) ? VITA_NS_TOUCH_SWAP_RIGHT : 0);
+        else if (!strcmp(key, "remote_pad_host")) snprintf(cfg.internet_host, sizeof(cfg.internet_host), "%s", val);
+        else if (!strcmp(key, "stream_fps")) cfg.stream_fps = atoi(val) >= 45 ? 60 : 30;
+        else if (!strcmp(key, "stream_bitrate")) cfg.stream_bitrate = atoi(val);
+        else if (!strcmp(key, "stream_bitrate_internet")) cfg.stream_bitrate_internet = atoi(val);
+        else if (!strcmp(key, "stream_gamepad")) cfg.stream_gamepad = atoi(val) ? 1 : 0;
+        else if (!strcmp(key, "moonlight_titleid")) {
+            if (strlen(val) == 9) snprintf(cfg.moonlight_id, sizeof(cfg.moonlight_id), "%s", val);
+        } else if (key[0] && strlen(cfg.extra) + strlen(key) + strlen(val) + 3 < sizeof(cfg.extra)) {
+            /* used by other programs (the Moonlight plugin): keep it */
+            strcat(cfg.extra, key);
+            strcat(cfg.extra, "=");
+            strcat(cfg.extra, val);
+            strcat(cfg.extra, "\n");
+        }
     }
     fclose(f);
     if (cfg.width < 320 || cfg.width > VIDEO_MAX_WIDTH) cfg.width = 960;
@@ -159,6 +184,11 @@ static void config_save(void)
     fprintf(f, "pad=%s\npad_ip=%s\n", cfg.pad_wifi ? "wifi" : "bt", cfg.pad_ip);
     fprintf(f, "swap_l=%d\nswap_r=%d\n", (cfg.options & VITA_NS_TOUCH_SWAP_LEFT) ? 1 : 0,
             (cfg.options & VITA_NS_TOUCH_SWAP_RIGHT) ? 1 : 0);
+    fprintf(f, "moonlight_titleid=%s\n", cfg.moonlight_id);
+    fprintf(f, "remote_pad_host=%s\n", cfg.internet_host);
+    fprintf(f, "stream_fps=%d\nstream_bitrate=%d\nstream_bitrate_internet=%d\nstream_gamepad=%d\n",
+            cfg.stream_fps, cfg.stream_bitrate, cfg.stream_bitrate_internet, cfg.stream_gamepad);
+    fputs(cfg.extra, f);
     fclose(f);
 }
 
@@ -205,7 +235,7 @@ static void cb_conn_feedback(void *cls) { (void) cls; }
 static void cb_video_process(void *cls, raop_ntp_t *ntp, video_decode_struct *data)
 {
     (void) cls; (void) ntp;
-    if (data->is_h265) return;
+    if (data->is_h265 || ml_streaming()) return;   /* the decoder belongs to Moonlight */
     mirroring = true;
     video_submit(data->data, data->data_len, data->ntp_time_local);
 }
@@ -213,7 +243,7 @@ static void cb_video_process(void *cls, raop_ntp_t *ntp, video_decode_struct *da
 static void cb_audio_process(void *cls, raop_ntp_t *ntp, audio_decode_struct *data)
 {
     (void) cls; (void) ntp;
-    if (data->data_len <= 0) return;
+    if (data->data_len <= 0 || ml_streaming()) return;
     audio_submit(data->data, data->data_len, data->ct);
 }
 
@@ -437,6 +467,21 @@ static void restart_httpd(void)
 /* UI                                                                 */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* "Jouer à distance": Moonlight (game streaming from Sunshine)        */
+/* ------------------------------------------------------------------ */
+
+static int moonlight_installed(void)
+{
+    char path[64];
+    SceIoStat st;
+    snprintf(path, sizeof(path), "ux0:app/%s/eboot.bin", cfg.moonlight_id);
+    return sceIoGetstat(path, &st) >= 0;
+}
+
+static int moonlight_ok;          /* refreshed when the menu opens */
+static int launch_moonlight;      /* set by the tile: started on exit */
+
 typedef struct {
     int x, y, w, h;
     const char *label;
@@ -449,33 +494,54 @@ enum {
     BTN_SWAP_R,
     BTN_PAIR,
     BTN_APPS,
+    BTN_REMOTE,
     BTN_HIDE,
     BTN_COUNT
 };
 
+/* main menu: two rows of 4 tiles */
 static const button_t buttons[BTN_COUNT] = {
-    { 40, 300, 200, 64, "HOME" },
-    { 260, 300, 200, 64, "CAPTURE" },
-    { 480, 300, 200, 64, "L <-> ZL" },
-    { 700, 300, 220, 64, "R <-> ZR" },
-    { 40, 390, 290, 64, "MAINTENIR : JUMELER" },
-    { 350, 390, 290, 64, "APPLIS DU MAC" },
-    { 660, 390, 260, 64, "MASQUER LE MENU" },
+    { 40, 232, 208, 92, "HOME" },
+    { 264, 232, 208, 92, "CAPTURE" },
+    { 488, 232, 208, 92, "L / ZL" },
+    { 712, 232, 208, 92, "R / ZR" },
+    { 40, 340, 208, 92, "JUMELER" },
+    { 264, 340, 208, 92, "APPLIS DU MAC" },
+    { 488, 340, 208, 92, "A DISTANCE" },
+    { 712, 340, 208, 92, "MASQUER" },
 };
 
 /* "Applications du Mac" page */
 #define APP_COLS 4
 #define APP_X(i) (40 + ((i) % APP_COLS) * 222)
-#define APP_Y(i) (120 + ((i) / APP_COLS) * 70)
+#define APP_Y(i) (134 + ((i) / APP_COLS) * 66)
 #define APP_W 210
-#define APP_H 60
+#define APP_H 56
+#define APP_ICON 40
 
 enum { APB_REFRESH = 0, APB_LIST, APB_MODE, APB_BACK, APB_COUNT };
 static const button_t app_buttons[APB_COUNT] = {
-    { 40, 420, 205, 64, "ACTUALISER" },
-    { 265, 420, 205, 64, "LISTE" },
-    { 490, 420, 205, 64, "MODE" },
-    { 715, 420, 205, 64, "RETOUR" },
+    { 40, 424, 280, 64, "Actualiser" },
+    { 600, 34, 320, 44, "Liste" },          /* Favoris | Ouvertes, in the header */
+    { 340, 424, 280, 64, "Mode" },
+    { 640, 424, 280, 64, "Retour" },
+};
+
+/* "Écran du Mac" button, in the status card of the main menu */
+static const button_t screen_button = { 712, 130, 194, 72, "ECRAN" };
+
+/* "Écran du Mac" page: separate display + up to 7 Mac screens, 2 columns */
+#define SCR_X(i) (40 + ((i) % 2) * 444)
+#define SCR_Y(i) (134 + ((i) / 2) * 70)
+#define SCR_W 436
+#define SCR_H 62
+#define SCR_ENTRIES (1 + MAC_REMOTE_MAX_SCREENS)
+
+enum { SCB_REFRESH = 0, SCB_AUTO, SCB_BACK, SCB_COUNT };
+static const button_t screen_buttons[SCB_COUNT] = {
+    { 40, 424, 280, 64, "Actualiser" },
+    { 340, 424, 280, 64, "Réglage du Mac" },
+    { 640, 424, 280, 64, "Retour" },
 };
 
 static int point_in(const button_t *b, int x, int y)
@@ -483,117 +549,153 @@ static int point_in(const button_t *b, int x, int y)
     return x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h;
 }
 
-static void draw_centered(vita2d_pgf *font, int x, int w, int baseline, float scale,
-                          unsigned int color, const char *text)
+/* tile: title, subtitle, optional switch (toggle 0/1, -1 = none), hold progress */
+static void draw_tile(vita2d_pgf *font, const button_t *b, const char *title, const char *sub,
+                      int primary, int pressed, int toggle, float progress)
 {
-    int tw = vita2d_pgf_text_width(font, scale, text);
-    vita2d_pgf_draw_text(font, x + (w - tw) / 2, baseline, color, scale, text);
+    unsigned int bg = primary ? (pressed ? UI_ACCENT_DOWN : UI_ACCENT) : (pressed ? UI_TILE_DOWN : UI_TILE);
+    ui_round_rect(b->x, b->y, b->w, b->h, 16, bg);
+    int text_w = b->w - 40 - (toggle >= 0 ? 60 : 0);
+    ui_text_fit(font, b->x + 20, b->y + 40, text_w, 0.92f, UI_TEXT, title);
+    ui_text_fit(font, b->x + 20, b->y + 66, b->w - 40, 0.62f,
+                primary ? RGBA8(224, 231, 255, 255) : UI_MUTED, sub);
+    if (toggle >= 0) ui_switch(b->x + b->w - 66, b->y + 18, toggle);
+    if (progress > 0.0f) ui_progress(b->x + 20, b->y + b->h - 14, b->w - 40, 6, progress, UI_TRACK, UI_CYAN);
 }
 
-static void draw_button(vita2d_pgf *font, const button_t *b, int active, float progress)
+/* simple rounded button with a centered label */
+static void draw_button(vita2d_pgf *font, const button_t *b, const char *label, unsigned int bg)
 {
-    vita2d_draw_rectangle(b->x, b->y, b->w, b->h, active ? COLOR_ACTIVE : COLOR_BUTTON);
-    if (progress > 0.0f) {
-        vita2d_draw_rectangle(b->x, b->y + b->h - 6, b->w * progress, 6, COLOR_TEXT);
-    }
-    draw_centered(font, b->x, b->w, b->y + b->h / 2 + 8, 0.85f, COLOR_TEXT, b->label);
+    ui_round_rect(b->x, b->y, b->w, b->h, 16, bg);
+    ui_text_centered(font, b->x, b->w, b->y + b->h / 2 + 9, 0.85f, UI_TEXT, label);
+}
+
+static void draw_exit_bar(vita2d_pgf *font, unsigned int exit_hold)
+{
+    if (!exit_hold) return;
+    float p = exit_hold >= HOLD_FRAMES ? 1.0f : (float) exit_hold / HOLD_FRAMES;
+    ui_round_rect(330, 470, 300, 44, 22, UI_CARD);
+    ui_text_centered(font, 330, 300, 490, 0.66f, UI_TEXT, "Fermeture d'AirVita...");
+    ui_progress(354, 500, 252, 6, p, UI_TRACK, UI_WARN);
 }
 
 static void draw_overlay(vita2d_pgf *font, const char *ip, int gate_ok, uint8_t touch_buttons,
                          unsigned int pair_hold, int pair_queued, unsigned int exit_hold)
 {
-    vita2d_draw_rectangle(20, 20, 920, 504, COLOR_PANEL);
-    vita2d_pgf_draw_text(font, 40, 62, COLOR_TEXT, 1.3f, "AirVita");
+    char line[192], detail[192], status[160];
+    ui_background(mirroring);
 
-    char line[160];
-    snprintf(line, sizeof(line), "Écran AirPlay : \"%s\"  -  %s:%u", cfg.name, ip, raop_port);
-    vita2d_pgf_draw_text(font, 40, 100, COLOR_TEXT, 0.85f, line);
+    /* header */
+    ui_text_bold(font, 40, 66, 1.55f, UI_TEXT, "AirVita");
+    snprintf(line, sizeof(line), "Écran AirPlay « %s »  ·  %s", cfg.name, ip);
+    ui_text_fit(font, 40, 94, 470, 0.7f, UI_MUTED, line);
 
+    /* header pills: controller and sound, right-aligned */
+    const char *pad_text;
+    unsigned int pad_dot;
+    if (cfg.pad_wifi) {
+        pad_text = gate_ok ? "Manette Wi-Fi" : "Manette Wi-Fi : recherche";
+        pad_dot = gate_ok ? UI_OK : UI_WARN;
+    } else {
+        pad_text = gate_ok ? "Manette Bluetooth" : "Plugin manette absent";
+        pad_dot = gate_ok ? UI_OK : UI_BAD;
+    }
+    audio_get_status(status, sizeof(status));
+    unsigned int audio_dot = strstr(status, "lecture") ? UI_OK
+                           : (strstr(status, "désactivé") || strstr(status, "non compilé")) ? UI_DIM : UI_WARN;
+    const char *audio_text = strstr(status, "lecture") ? "lecture"
+                           : strstr(status, "désactivé") ? "coupé"
+                           : strstr(status, "non compilé") ? "indisponible"
+                           : strstr(status, "attente") ? "en attente" : "prêt";
+    snprintf(detail, sizeof(detail), "Son : %s", audio_text);
+    int pw = ui_pill_width(font, 250, pad_dot, pad_text);
+    int aw = ui_pill_width(font, 300, audio_dot, detail);
+    ui_pill(font, 920 - pw, 36, 250, pad_dot, pad_text);
+    ui_pill(font, 920 - pw - 10 - aw, 36, 300, audio_dot, detail);
+
+    /* status card */
+    ui_round_rect(40, 116, 880, 100, 18, UI_CARD);
+    unsigned int orb;
+    int pulse = 0;
+    char mac[64], mac_ip[32];
     if (mirroring) {
         unsigned int frames, errors;
         int w, h;
         video_get_stats(&frames, &errors, &w, &h);
-        snprintf(line, sizeof(line), "Recopie en cours depuis %s  (%dx%d, %u images, %u erreurs)",
-                 client_name[0] ? client_name : "le Mac", w, h, frames, errors);
-        vita2d_pgf_draw_text(font, 40, 135, COLOR_OK, 0.8f, line);
+        orb = UI_OK;
+        pulse = 1;
+        snprintf(line, sizeof(line), "Recopie en cours");
+        snprintf(detail, sizeof(detail), "%s  ·  %dx%d  ·  %u images%s", client_name[0] ? client_name : "Mac",
+                 w, h, frames, errors ? "  ·  erreurs de décodage" : "");
     } else if (connections > 0) {
-        vita2d_pgf_draw_text(font, 40, 135, COLOR_WARN, 0.8f, "Mac connecté, en attente de la vidéo...");
+        orb = UI_WARN;
+        pulse = 1;
+        snprintf(line, sizeof(line), "Mac connecté");
+        snprintf(detail, sizeof(detail), "En attente de l'image...");
+    } else if (mac_remote_get_detected(mac, sizeof(mac), mac_ip, sizeof(mac_ip))) {
+        orb = UI_CYAN;
+        snprintf(line, sizeof(line), "%s est prêt", mac);
+        snprintf(detail, sizeof(detail), "Touche « Lancer la recopie », ou choisis « %s » dans la recopie d'écran du Mac",
+                 cfg.name);
     } else {
-        char mac[64], mac_ip[32];
-        if (mac_remote_get_detected(mac, sizeof(mac), mac_ip, sizeof(mac_ip))) {
-            snprintf(line, sizeof(line), "Mac \"%s\" trouvé (%s) : toucher LANCER LA RECOPIE", mac, mac_ip);
-            vita2d_pgf_draw_text(font, 40, 135, COLOR_OK, 0.8f, line);
-        } else {
-            vita2d_pgf_draw_text(font, 40, 135, COLOR_MUTED, 0.8f,
-                                 "Sur le Mac : Centre de contrôle > Recopie de l'écran > choisir cet écran");
-        }
+        orb = UI_DIM;
+        snprintf(line, sizeof(line), "En attente du Mac");
+        snprintf(detail, sizeof(detail), "Sur le Mac : Centre de contrôle > Recopie de l'écran > « %s »", cfg.name);
     }
+    ui_orb(92, 166, orb, pulse);
+    ui_text_fit(font, 132, 158, 548, 1.0f, UI_TEXT, line);
+    ui_text_fit(font, 132, 190, 548, 0.68f, UI_MUTED, detail);
+    if (mac_remote_busy()) ui_spinner(682, 166, UI_MUTED);
+
+    /* which Mac screen the Vita shows */
+    char screen_label[64];
+    mac_remote_get_screen_label(screen_label, sizeof(screen_label));
+    const button_t *sb = &screen_button;
+    ui_round_rect(sb->x, sb->y, sb->w, sb->h, 14, UI_TILE);
+    ui_round_rect(sb->x + 16, sb->y + 16, 30, 21, 4, UI_MUTED);
+    ui_round_rect(sb->x + 19, sb->y + 19, 24, 15, 2, UI_TILE);
+    ui_round_rect(sb->x + 27, sb->y + 38, 8, 4, 1, UI_MUTED);
+    ui_text_fit(font, sb->x + 56, sb->y + 33, sb->w - 66, 0.74f, UI_TEXT, "Écran du Mac");
+    ui_text_fit(font, sb->x + 16, sb->y + 60, sb->w - 28, 0.58f, UI_MUTED, screen_label);
+
+    /* tiles */
+    draw_tile(font, &buttons[BTN_HOME], "Home / PS", "Bouton système", 0,
+              touch_buttons & VITA_NS_TOUCH_HOME, -1, 0.0f);
+    draw_tile(font, &buttons[BTN_CAPTURE], "Capture", "Capture / clic du pavé", 0,
+              touch_buttons & VITA_NS_TOUCH_CAPTURE, -1, 0.0f);
+    draw_tile(font, &buttons[BTN_SWAP_L], "L / ZL", "Inverser L et ZL", 0, 0,
+              (cfg.options & VITA_NS_TOUCH_SWAP_LEFT) ? 1 : 0, 0.0f);
+    draw_tile(font, &buttons[BTN_SWAP_R], "R / ZR", "Inverser R et ZR", 0, 0,
+              (cfg.options & VITA_NS_TOUCH_SWAP_RIGHT) ? 1 : 0, 0.0f);
 
     if (cfg.pad_wifi) {
-        pad_wifi_get_status(line, sizeof(line));
-        vita2d_pgf_draw_text(font, 40, 170, gate_ok ? COLOR_OK : COLOR_WARN, 0.8f, line);
+        pad_wifi_get_status(status, sizeof(status));
+        const char *s = !strncmp(status, "Manette Wi-Fi : ", 16) ? status + 16 : status;
+        draw_tile(font, &buttons[BTN_PAIR], "Adaptateur Wi-Fi", s, 0, 0, -1, 0.0f);
     } else {
-        vita2d_pgf_draw_text(font, 40, 170, gate_ok ? COLOR_OK : COLOR_WARN, 0.8f,
-                             gate_ok ? "Manette Bluetooth : active"
-                                     : "Manette Bluetooth : plugin kernel introuvable ou non autorisé");
+        float progress = pair_hold >= HOLD_FRAMES ? 1.0f : (float) pair_hold / HOLD_FRAMES;
+        draw_tile(font, &buttons[BTN_PAIR], "Jumeler", pair_queued ? "Ajoute-la sur le Mac" : "Maintenir 2 s",
+                  0, pair_queued, -1, progress);
+    }
+    draw_tile(font, &buttons[BTN_APPS], "Applis du Mac", "Ouvrir · afficher · fermer", 0, 0, -1, 0.0f);
+    draw_tile(font, &buttons[BTN_REMOTE], "Jouer à distance", "Jeux du Mac (Sunshine)", 0, 0, -1, 0.0f);
+    if (mirroring) {
+        draw_tile(font, &buttons[BTN_HIDE], "Masquer", "Toucher l'écran : menu", 0, 0, -1, 0.0f);
+    } else {
+        draw_tile(font, &buttons[BTN_HIDE], "Lancer la recopie",
+                  mac_remote_busy() ? "Demande en cours..." : "Sur cette Vita",
+                  1, mac_remote_busy(), -1, 0.0f);
     }
 
-    vita2d_pgf_draw_text(font, 40, 205, COLOR_MUTED, 0.7f,
-                         "Pavé arrière : ZL / ZR en haut, L3 / R3 en bas.  Écran avant : toucher pour afficher ce menu.");
-    vita2d_pgf_draw_text(font, 40, 232, COLOR_MUTED, 0.7f,
-                         "Maintenir SELECT + START 2 secondes pour quitter.");
-
-    char last[128];
-    audio_get_status(line, sizeof(line));
-    vita2d_pgf_draw_text(font, 40, 258, COLOR_MUTED, 0.7f, line);
-
+    /* footer */
+    ui_text(font, 40, 470, 0.6f, UI_DIM,
+            "Pavé arrière : haut = ZL / ZR, bas = L3 / R3     ·     Écran : toucher pour afficher ce menu");
+    ui_text(font, 40, 494, 0.6f, UI_DIM, "SELECT + START (2 s) : quitter");
+    char last[160];
     log_last_line(last, sizeof(last));
-    vita2d_pgf_draw_text(font, 40, 284, COLOR_MUTED, 0.6f, last);
+    ui_text_fit(font, 40, 524, 880, 0.52f, ui_alpha(UI_DIM, 170), last);
 
-    for (int i = 0; i < BTN_COUNT; i++) {
-        int active = 0;
-        float progress = 0.0f;
-        if (i == BTN_HOME) active = touch_buttons & VITA_NS_TOUCH_HOME;
-        if (i == BTN_CAPTURE) active = touch_buttons & VITA_NS_TOUCH_CAPTURE;
-        if (i == BTN_SWAP_L) active = cfg.options & VITA_NS_TOUCH_SWAP_LEFT;
-        if (i == BTN_SWAP_R) active = cfg.options & VITA_NS_TOUCH_SWAP_RIGHT;
-        if (i == BTN_PAIR) {
-            active = pair_queued;
-            progress = pair_hold >= HOLD_FRAMES ? 1.0f : (float) pair_hold / HOLD_FRAMES;
-        }
-        button_t b = buttons[i];
-        if (i == BTN_PAIR && cfg.pad_wifi) {
-            b.label = "CHERCHER L'ADAPTATEUR";
-            active = 0;
-            progress = 0.0f;
-        }
-        if (i == BTN_HIDE && !mirroring) {
-            b.label = "LANCER LA RECOPIE";
-            active = mac_remote_busy();
-        }
-        draw_button(font, &b, active, progress);
-    }
-
-    if (exit_hold) {
-        float p = exit_hold >= HOLD_FRAMES ? 1.0f : (float) exit_hold / HOLD_FRAMES;
-        vita2d_draw_rectangle(40, 480, 880, 10, COLOR_BUTTON);
-        vita2d_draw_rectangle(40, 480, 880 * p, 10, COLOR_WARN);
-    }
-}
-
-/* label shrunk / cut to fit the button */
-static void draw_fitted(vita2d_pgf *font, int x, int w, int baseline, unsigned int color, const char *text)
-{
-    char buf[64];
-    float scale = 0.85f;
-    snprintf(buf, sizeof(buf), "%s", text);
-    while (vita2d_pgf_text_width(font, scale, buf) > w - 24 && scale > 0.65f) scale -= 0.05f;
-    int len = strlen(buf);
-    while (len > 1 && vita2d_pgf_text_width(font, scale, buf) > w - 24) {
-        buf[--len] = 0;
-        if (len > 3) memcpy(buf + len - 3, "...", 3);
-    }
-    draw_centered(font, x, w, baseline, scale, color, buf);
+    draw_exit_bar(font, exit_hold);
 }
 
 enum { APP_MODE_OPEN = 0, APP_MODE_SHOW, APP_MODE_QUIT, APP_MODE_COUNT };
@@ -601,64 +703,333 @@ enum { APP_MODE_OPEN = 0, APP_MODE_SHOW, APP_MODE_QUIT, APP_MODE_COUNT };
 static void draw_apps_page(vita2d_pgf *font, const mac_app_t *apps, int count, int list_open,
                            int app_mode, unsigned int exit_hold)
 {
-    vita2d_draw_rectangle(20, 20, 920, 504, COLOR_PANEL);
+    char mac[64], line[192];
+    ui_background(mirroring);
 
-    char mac[64], line[160];
+    /* header */
     mac_remote_get_mac_name(mac, sizeof(mac));
-    snprintf(line, sizeof(line), "%s%s%s", list_open ? "Applications ouvertes" : "Applications favorites",
-             mac[0] ? " sur " : "", mac);
-    vita2d_pgf_draw_text(font, 40, 62, COLOR_TEXT, 1.1f, line);
+    ui_text_bold(font, 40, 66, 1.3f, UI_TEXT, list_open ? "Applications ouvertes" : "Applications favorites");
+    snprintf(line, sizeof(line), "sur %s", mac[0] ? mac : "le Mac");
+    ui_text_fit(font, 40, 94, 520, 0.7f, UI_MUTED, line);
 
-    mac_remote_get_status(line, sizeof(line));
+    /* Favoris | Ouvertes */
+    const button_t *seg = &app_buttons[APB_LIST];
+    int half = seg->w / 2;
+    ui_round_rect(seg->x, seg->y, seg->w, seg->h, seg->h / 2, UI_TILE);
+    ui_round_rect(seg->x + 4 + (list_open ? half : 0), seg->y + 4, half - 8, seg->h - 8, (seg->h - 8) / 2, UI_ACCENT);
+    ui_text_centered(font, seg->x, half, seg->y + 29, 0.74f, list_open ? UI_MUTED : UI_TEXT, "Favoris");
+    ui_text_centered(font, seg->x + half, half, seg->y + 29, 0.74f, list_open ? UI_TEXT : UI_MUTED, "Ouvertes");
+
+    /* status */
     int busy = mac_remote_busy();
-    vita2d_pgf_draw_text(font, 40, 98, busy ? COLOR_WARN : COLOR_MUTED, 0.75f, line);
+    mac_remote_get_status(line, sizeof(line));
+    if (busy) ui_spinner(48, 113, UI_WARN);
+    ui_text_fit(font, busy ? 92 : 40, 118, 830, 0.64f, busy ? UI_WARN : UI_MUTED, line);
 
-    unsigned int app_color = app_mode == APP_MODE_QUIT ? RGBA8(120, 40, 44, 255)
-                           : app_mode == APP_MODE_SHOW ? RGBA8(30, 80, 130, 255) : COLOR_BUTTON;
+    /* applications */
+    unsigned int card = app_mode == APP_MODE_QUIT ? RGBA8(88, 34, 48, 240)
+                      : app_mode == APP_MODE_SHOW ? RGBA8(30, 60, 102, 240) : UI_TILE;
     for (int i = 0; i < count; i++) {
         int x = APP_X(i), y = APP_Y(i);
-        vita2d_draw_rectangle(x, y, APP_W, APP_H, app_color);
-        if (apps[i].running) vita2d_draw_rectangle(x, y, 8, APP_H, COLOR_OK);
-        draw_fitted(font, x, APP_W, y + APP_H / 2 + 8, COLOR_TEXT, apps[i].name);
-    }
-
-    for (int i = 0; i < APB_COUNT; i++) {
-        const button_t *b = &app_buttons[i];
-        const char *label = b->label;
-        int active = 0;
-        if (i == APB_LIST) {
-            label = list_open ? "LISTE : OUVERTES" : "LISTE : FAVORIS";
-            active = list_open;
-        } else if (i == APB_MODE) {
-            label = app_mode == APP_MODE_QUIT ? "MODE : FERMER"
-                  : app_mode == APP_MODE_SHOW ? "MODE : SUR LA VITA" : "MODE : OUVRIR";
-            active = app_mode != APP_MODE_OPEN;
+        ui_round_rect(x, y, APP_W, APP_H, 14, card);
+        /* icon from the Mac, or a tile with the first letter while it loads */
+        int ix = x + 8, iy = y + (APP_H - APP_ICON) / 2;
+        vita2d_texture *icon = mac_remote_get_icon(apps[i].name);
+        if (icon) {
+            float sx = (float) APP_ICON / vita2d_texture_get_width(icon);
+            float sy = (float) APP_ICON / vita2d_texture_get_height(icon);
+            vita2d_draw_texture_scale(icon, ix, iy, sx, sy);
+        } else {
+            char initial[8] = "?";
+            const unsigned char *n = (const unsigned char *) apps[i].name;
+            int len = n[0] < 0x80 ? 1 : (n[0] >> 5) == 6 ? 2 : (n[0] >> 4) == 14 ? 3 : 4;
+            if (n[0]) {
+                memcpy(initial, n, len);
+                initial[len] = 0;
+                if (len == 1 && initial[0] >= 'a' && initial[0] <= 'z') initial[0] -= 32;
+            }
+            ui_round_rect(ix, iy, APP_ICON, APP_ICON, 10, UI_TRACK);
+            ui_text_centered(font, ix, APP_ICON, iy + 28, 0.9f, UI_MUTED, initial);
         }
-        vita2d_draw_rectangle(b->x, b->y, b->w, b->h, active ? COLOR_ACTIVE : COLOR_BUTTON);
-        draw_fitted(font, b->x, b->w, b->y + b->h / 2 + 8, COLOR_TEXT, label);
+        /* open on the Mac: green dot on the corner of the icon */
+        if (apps[i].running) {
+            vita2d_draw_fill_circle(ix + APP_ICON - 2, iy + APP_ICON - 2, 7, RGBA8(15, 23, 42, 255));
+            vita2d_draw_fill_circle(ix + APP_ICON - 2, iy + APP_ICON - 2, 5, UI_OK);
+        }
+        ui_text_fit(font, ix + APP_ICON + 10, y + APP_H / 2 + 8, APP_W - APP_ICON - 26, 0.76f, UI_TEXT,
+                    apps[i].name);
     }
-    if (list_open && !count && !busy)
-        vita2d_pgf_draw_text(font, 40, 160, COLOR_MUTED, 0.8f, "Aucune application ouverte (toucher ACTUALISER)");
-    vita2d_pgf_draw_text(font, 40, 410, COLOR_MUTED, 0.6f,
-                         list_open && app_mode == APP_MODE_SHOW ? "Toucher une application pour l'afficher en plein écran sur la Vita."
-                         : app_mode == APP_MODE_SHOW ? "Toucher une application ouverte pour l'afficher en plein écran sur la Vita."
-                         : app_mode == APP_MODE_QUIT ? "Toucher une application pour la fermer."
-                         : cfg.app_fullscreen ? "Barre verte = ouverte. Toucher pour ouvrir en plein écran sur la Vita."
-                                              : "Barre verte = ouverte. Toucher pour ouvrir.");
+    if (!count && !busy) {
+        ui_round_rect(40, 134, 880, 254, 18, ui_alpha(UI_CARD, 140));
+        ui_text_centered(font, 40, 880, 250, 0.85f, UI_MUTED,
+                         list_open ? "Aucune application ouverte" : "Aucune application favorite");
+        ui_text_centered(font, 40, 880, 282, 0.64f, UI_DIM,
+                         list_open ? "Touche « Actualiser » après en avoir ouvert une sur le Mac"
+                                   : "Choisis-les sur le Mac avec l'assistant Installer AirVita");
+    }
 
+    /* hint */
+    const char *hint = list_open && app_mode == APP_MODE_SHOW ? "Toucher une application pour l'afficher en plein écran sur la Vita"
+                     : app_mode == APP_MODE_SHOW ? "Toucher une application ouverte pour l'afficher en plein écran sur la Vita"
+                     : app_mode == APP_MODE_QUIT ? "Toucher une application pour la fermer"
+                     : cfg.app_fullscreen ? "Point vert = déjà ouverte  ·  toucher pour l'ouvrir en plein écran sur la Vita"
+                                          : "Point vert = déjà ouverte  ·  toucher pour l'ouvrir";
+    ui_text(font, 40, 410, 0.6f, UI_DIM, hint);
+
+    /* bottom buttons */
+    draw_button(font, &app_buttons[APB_REFRESH], "Actualiser", UI_TILE);
+    const char *mode = app_mode == APP_MODE_QUIT ? "Mode : fermer"
+                     : app_mode == APP_MODE_SHOW ? "Mode : sur la Vita" : "Mode : ouvrir";
+    unsigned int mode_bg = app_mode == APP_MODE_QUIT ? RGBA8(185, 56, 72, 255)
+                         : app_mode == APP_MODE_SHOW ? RGBA8(37, 99, 180, 255) : UI_ACCENT;
+    draw_button(font, &app_buttons[APB_MODE], mode, mode_bg);
+    draw_button(font, &app_buttons[APB_BACK], "Retour", UI_TILE);
+
+    draw_exit_bar(font, exit_hold);
+}
+
+/* small screen drawing; two of them for the separate display */
+static void draw_screen_glyph(int x, int y, unsigned int color, unsigned int bg, int twin)
+{
+    for (int k = 0; k < (twin ? 2 : 1); k++) {
+        int gx = x + (twin ? k * 20 - 8 : 0), gy = y + (twin ? k * 6 - 3 : 0);
+        ui_round_rect(gx, gy, 34, 24, 4, color);
+        ui_round_rect(gx + 3, gy + 3, 28, 18, 2, bg);
+    }
+    ui_round_rect(x + 13, y + 26 + (twin ? 3 : 0), 8, 4, 1, color);
+}
+
+static int screen_selected(const char *choice, const mac_screen_t *s)
+{
+    if (!strcmp(choice, "main")) return s->main;
+    return (unsigned int) strtoul(choice, NULL, 10) == s->id && s->id;
+}
+
+static void draw_screens_page(vita2d_pgf *font, unsigned int exit_hold)
+{
+    char mac[64], line[192], choice[16];
+    mac_screen_t list[MAC_REMOTE_MAX_SCREENS];
+    unsigned int shown = 0;
+    int vita_on = 0;
+    int n = mac_remote_get_screens(list, MAC_REMOTE_MAX_SCREENS, choice, sizeof(choice), &shown, &vita_on);
+    ui_background(mirroring);
+
+    mac_remote_get_mac_name(mac, sizeof(mac));
+    ui_text_bold(font, 40, 66, 1.3f, UI_TEXT, "Écran recopié sur la Vita");
+    snprintf(line, sizeof(line), "Choisis l'écran de %s que la Vita affiche", mac[0] ? mac : "ton Mac");
+    ui_text_fit(font, 40, 94, 880, 0.7f, UI_MUTED, line);
+
+    int busy = mac_remote_busy();
+    mac_remote_get_status(line, sizeof(line));
+    if (busy) ui_spinner(48, 113, UI_WARN);
+    ui_text_fit(font, busy ? 92 : 40, 118, 830, 0.64f, busy ? UI_WARN : UI_MUTED, line);
+
+    if (n < 0) {
+        ui_round_rect(40, 134, 880, 254, 18, ui_alpha(UI_CARD, 140));
+        ui_text_centered(font, 40, 880, 262, 0.8f, UI_MUTED, busy ? "Demande de la liste au Mac..." : "Touche « Actualiser »");
+    } else {
+        for (int i = 0; i < 1 + n && i < SCR_ENTRIES; i++) {
+            int x = SCR_X(i), y = SCR_Y(i);
+            int sel, live;
+            const char *title;
+            char sub[128];
+            if (i == 0) {
+                sel = !strcmp(choice, "ext");
+                live = vita_on && shown == 0;
+                title = "Écran séparé";
+                snprintf(sub, sizeof(sub), "%s", live ? "Affiché sur la Vita  ·  bureau étendu"
+                                                      : "La Vita devient un écran à part (étendre)");
+            } else {
+                const mac_screen_t *sc = &list[i - 1];
+                sel = screen_selected(choice, sc);
+                live = vita_on && shown == sc->id;
+                title = sc->name;
+                snprintf(sub, sizeof(sub), "%s%d x %d%s", live ? "Affiché sur la Vita  ·  " : "", sc->w, sc->h,
+                         sc->main ? "  ·  principal" : "");
+            }
+            ui_round_rect(x, y, SCR_W, SCR_H, 14, sel ? UI_ACCENT : UI_TILE);
+            draw_screen_glyph(x + 22, y + 15, sel ? UI_TEXT : UI_MUTED, sel ? UI_ACCENT : UI_TILE, i == 0);
+            ui_text_fit(font, x + 80, y + 27, SCR_W - 110, 0.78f, UI_TEXT, title);
+            ui_text_fit(font, x + 80, y + 51, SCR_W - 110, 0.58f, sel ? RGBA8(224, 231, 255, 255) : UI_MUTED, sub);
+            if (live) {
+                vita2d_draw_fill_circle(x + SCR_W - 20, y + SCR_H / 2, 6, UI_OK);
+            }
+        }
+    }
+
+    draw_button(font, &screen_buttons[SCB_REFRESH], "Actualiser", UI_TILE);
+    draw_button(font, &screen_buttons[SCB_AUTO], "Réglage du Mac", !strcmp(choice, "auto") ? UI_ACCENT : UI_TILE);
+    draw_button(font, &screen_buttons[SCB_BACK], "Retour", UI_TILE);
+
+    draw_exit_bar(font, exit_hold);
+}
+
+/* ------------------------------------------------------------------ */
+/* "Jouer à distance": built-in Moonlight client (Sunshine on the Mac) */
+/* ------------------------------------------------------------------ */
+
+enum { MLB_MAIN = 0, MLB_SECOND, MLB_BACK, MLB_WHERE, MLB_COUNT };
+static const button_t ml_buttons[MLB_COUNT] = {
+    { 40, 424, 280, 64, "PRINCIPAL" },
+    { 340, 424, 280, 64, "SECOND" },
+    { 640, 424, 280, 64, "RETOUR" },
+    { 600, 34, 320, 44, "MAISON / INTERNET" },
+};
+
+/* address of Sunshine: the Mac found by the agent at home, or the box */
+static int ml_home_address(char *out, int out_len)
+{
+    if (mac_remote_get_detected(NULL, 0, out, out_len) && out[0]) return 1;
+    if (cfg.mac_ip[0]) {
+        snprintf(out, out_len, "%s", cfg.mac_ip);
+        return 1;
+    }
+    out[0] = 0;
+    return 0;
+}
+
+static void ml_connect(int internet)
+{
+    char addr[128];
+    if (internet) snprintf(addr, sizeof(addr), "%s", cfg.internet_host);
+    else ml_home_address(addr, sizeof(addr));
+    if (addr[0]) ml_request_connect(addr, internet);
+}
+
+static const char *ml_second_label(ml_state_t st, int current_game)
+{
+    if (st == ML_READY && current_game) return "Fermer le jeu";
+    if (moonlight_ok) return "Appli Moonlight";
+    return NULL;
+}
+
+static void draw_moonlight_page(vita2d_pgf *font, int internet, unsigned int exit_hold)
+{
+    char line[200], addr[128], pin[8];
+    ml_app_t list[ML_MAX_APPS];
+    int current = 0;
+    ml_state_t st = ml_state();
+    int count = st == ML_READY ? ml_get_apps(list, ML_MAX_APPS, &current) : 0;
+
+    ui_background(0);
+    ui_text_bold(font, 40, 66, 1.3f, UI_TEXT, "Jouer avec Sunshine");
+    if (internet) snprintf(addr, sizeof(addr), "%s", cfg.internet_host);
+    else if (!ml_home_address(addr, sizeof(addr))) snprintf(addr, sizeof(addr), "Mac pas encore trouvé");
+    snprintf(line, sizeof(line), "%s  ·  %s", internet ? "Par Internet" : "Mac de la maison", addr[0] ? addr : "adresse de la box à régler dans l'assistant");
+    ui_text_fit(font, 40, 94, 540, 0.7f, UI_MUTED, line);
+
+    /* Maison | Internet */
+    const button_t *seg = &ml_buttons[MLB_WHERE];
+    int half = seg->w / 2;
+    ui_round_rect(seg->x, seg->y, seg->w, seg->h, seg->h / 2, UI_TILE);
+    ui_round_rect(seg->x + 4 + (internet ? half : 0), seg->y + 4, half - 8, seg->h - 8, (seg->h - 8) / 2, UI_ACCENT);
+    ui_text_centered(font, seg->x, half, seg->y + 29, 0.74f, internet ? UI_MUTED : UI_TEXT, "Maison");
+    ui_text_centered(font, seg->x + half, half, seg->y + 29, 0.74f, internet ? UI_TEXT : UI_MUTED, "Internet");
+
+    /* status */
+    int busy = st == ML_BUSY || st == ML_PAIRING || st == ML_STARTING;
+    ml_get_status(line, sizeof(line));
+    if (busy) ui_spinner(48, 113, UI_WARN);
+    ui_text_fit(font, busy ? 92 : 40, 118, 830, 0.64f,
+                st == ML_ERROR ? UI_BAD : busy ? UI_WARN : UI_MUTED, line);
+
+    if (st == ML_READY) {
+        for (int i = 0; i < count; i++) {
+            int x = APP_X(i), y = APP_Y(i);
+            int running_game = current && list[i].id == current;
+            ui_round_rect(x, y, APP_W, APP_H, 14, running_game ? RGBA8(22, 78, 64, 240) : UI_TILE);
+            int ix = x + 8, iy = y + (APP_H - APP_ICON) / 2;
+            char initial[8] = "?";
+            const unsigned char *n = (const unsigned char *) list[i].name;
+            int len = n[0] < 0x80 ? 1 : (n[0] >> 5) == 6 ? 2 : (n[0] >> 4) == 14 ? 3 : 4;
+            if (n[0]) {
+                memcpy(initial, n, len);
+                initial[len] = 0;
+                if (len == 1 && initial[0] >= 'a' && initial[0] <= 'z') initial[0] -= 32;
+            }
+            ui_round_rect(ix, iy, APP_ICON, APP_ICON, 10, ui_alpha(UI_ACCENT, 200));
+            ui_text_centered(font, ix, APP_ICON, iy + 28, 0.9f, UI_TEXT, initial);
+            if (running_game) {
+                vita2d_draw_fill_circle(ix + APP_ICON - 2, iy + APP_ICON - 2, 7, RGBA8(15, 23, 42, 255));
+                vita2d_draw_fill_circle(ix + APP_ICON - 2, iy + APP_ICON - 2, 5, UI_OK);
+            }
+            ui_text_fit(font, ix + APP_ICON + 10, y + APP_H / 2 + 8, APP_W - APP_ICON - 26, 0.76f, UI_TEXT,
+                        list[i].name);
+        }
+        ui_text(font, 40, 410, 0.6f, UI_DIM, current ? "Point vert = partie en cours (reprise)  ·  toucher un jeu pour jouer"
+                                                     : "Toucher un jeu pour jouer  ·  SELECT + START (2 s) pendant le jeu : revenir ici");
+    } else if (st == ML_PAIRING) {
+        ml_get_pin(pin, sizeof(pin));
+        ui_round_rect(40, 140, 880, 250, 18, UI_CARD);
+        ui_text_centered(font, 40, 880, 190, 0.8f, UI_MUTED, "Code d'appairage");
+        ui_text_centered(font, 40, 880, 290, 3.2f, UI_TEXT, pin[0] ? pin : "....");
+        ui_text_centered(font, 40, 880, 350, 0.66f, UI_MUTED,
+                         internet ? "Sur le Mac : Sunshine > PIN, tape ce code et le nom de la Vita"
+                                  : "Le Mac le tape tout seul dans Sunshine (sinon : Sunshine > PIN)");
+    } else {
+        const char *title, *text;
+        switch (st) {
+        case ML_NEED_PAIR:
+            title = "Appairage nécessaire";
+            text = "Une seule fois : touche « Appairer ». À la maison, l'agent AirVita tape le code dans Sunshine pour toi.";
+            break;
+        case ML_ERROR:
+            title = "Ça n'a pas marché";
+            text = internet ? "Vérifie que Sunshine tourne sur le Mac et que la box redirige ses ports (assistant, étape « À distance »)."
+                            : "Vérifie que Sunshine est installé et ouvert sur le Mac (assistant, étape « À distance »).";
+            break;
+        case ML_BUSY:
+        case ML_STARTING:
+            title = "Un instant...";
+            text = "La Vita parle à Sunshine.";
+            break;
+        default:
+            title = "Jouer aux jeux du Mac";
+            text = "Sunshine envoie l'image et le son ; les touches passent par la manette (Bluetooth ou adaptateur Wi-Fi) et l'écran sert de souris.";
+            break;
+        }
+        ui_round_rect(40, 140, 880, 250, 18, ui_alpha(UI_CARD, 200));
+        ui_text_centered(font, 40, 880, 220, 1.0f, UI_TEXT, title);
+        ui_text_wrap(font, 90, 262, 780, 28, 0.7f, UI_MUTED, text, 1, 3);
+    }
+
+    /* bottom buttons */
+    const char *main_label = st == ML_NEED_PAIR ? "Appairer" : st == ML_IDLE ? "Connecter" : "Actualiser";
+    draw_button(font, &ml_buttons[MLB_MAIN], main_label, st == ML_NEED_PAIR ? UI_ACCENT : UI_TILE);
+    const char *second = ml_second_label(st, current);
+    if (second) draw_button(font, &ml_buttons[MLB_SECOND], second,
+                            st == ML_READY && current ? RGBA8(185, 56, 72, 255) : UI_TILE);
+    draw_button(font, &ml_buttons[MLB_BACK], "Retour", UI_TILE);
+    draw_exit_bar(font, exit_hold);
+}
+
+/* while playing: a short reminder, and the hold-to-leave bar */
+static void draw_stream_hud(vita2d_pgf *font, unsigned int frames_since_start, unsigned int exit_hold)
+{
+    if (frames_since_start < 300) {
+        ui_round_rect(210, 486, 540, 40, 20, ui_alpha(UI_CARD, 210));
+        ui_text_centered(font, 210, 540, 512, 0.62f, UI_TEXT,
+                         "Écran = souris (toucher = clic)  ·  SELECT + START (2 s) : quitter");
+    }
     if (exit_hold) {
         float p = exit_hold >= HOLD_FRAMES ? 1.0f : (float) exit_hold / HOLD_FRAMES;
-        vita2d_draw_rectangle(40, 500, 880, 8, COLOR_BUTTON);
-        vita2d_draw_rectangle(40, 500, 880 * p, 8, COLOR_WARN);
+        ui_round_rect(330, 430, 300, 44, 22, UI_CARD);
+        ui_text_centered(font, 330, 300, 450, 0.66f, UI_TEXT, "Retour à AirVita...");
+        ui_progress(354, 460, 252, 6, p, UI_TRACK, UI_WARN);
     }
 }
 
-static void draw_message(vita2d_pgf *font, const char *title, const char *msg)
+static void draw_message(vita2d_pgf *font, const char *title, const char *msg, int busy)
 {
     vita2d_start_drawing();
     vita2d_clear_screen();
-    vita2d_pgf_draw_text(font, 40, 80, COLOR_TEXT, 1.3f, title);
-    vita2d_pgf_draw_text(font, 40, 130, COLOR_MUTED, 0.9f, msg);
+    ui_begin_frame();
+    ui_background(0);
+    ui_round_rect(170, 156, 620, 232, 24, UI_CARD);
+    int tw = ui_text_width(font, 1.4f, title);
+    ui_text_bold(font, 480 - tw / 2, 222, 1.4f, UI_TEXT, title);
+    ui_text_wrap(font, 200, 268, 560, 28, 0.76f, UI_MUTED, msg, 1, 3);
+    if (busy) ui_spinner(466, 356, UI_ACCENT);
     vita2d_end_drawing();
     vita2d_swap_buffers();
 }
@@ -685,6 +1056,7 @@ int main(void)
     log_init();
     LOG("AirVita starting");
     config_load();
+    moonlight_ok = moonlight_installed();
     if (!token_valid(cfg.agent_token)) {
         unsigned char rnd[16];
         airvita_random_bytes(rnd, sizeof(rnd));
@@ -710,7 +1082,7 @@ int main(void)
     vita2d_pgf *font = vita2d_load_default_pgf();
 
     if (video_init() < 0) {
-        draw_message(font, "AirVita", "Erreur : impossible d'initialiser le décodeur vidéo (voir log.txt).");
+        draw_message(font, "AirVita", "Impossible d'initialiser le décodeur vidéo (voir ux0:data/AirVita/log.txt).", 0);
         sceKernelDelayThread(5 * 1000 * 1000);
         goto out;
     }
@@ -725,7 +1097,7 @@ int main(void)
     int ret = airvita_net_init();
     if (ret < 0) {
         LOG("network init failed: 0x%08X", ret);
-        draw_message(font, "AirVita", "Erreur : impossible d'initialiser le réseau.");
+        draw_message(font, "AirVita", "Impossible d'initialiser le réseau.", 0);
         sceKernelDelayThread(5 * 1000 * 1000);
         goto out;
     }
@@ -737,8 +1109,8 @@ int main(void)
         if ((pad.buttons & (SCE_CTRL_SELECT | SCE_CTRL_START)) == (SCE_CTRL_SELECT | SCE_CTRL_START)) {
             goto out;
         }
-        draw_message(font, "AirVita", "Connexion au Wi-Fi... (SELECT + START pour quitter)");
-        sceKernelDelayThread(200 * 1000);
+        draw_message(font, "AirVita", "Connexion au Wi-Fi...  (SELECT + START pour quitter)", 1);
+        sceKernelDelayThread(50 * 1000);
     }
 
     char ip[32];
@@ -756,8 +1128,19 @@ int main(void)
     airvita_random_bytes(seed, sizeof(seed));
     RAND_seed(seed, sizeof(seed));
 
+    /* built-in Moonlight client ("Jouer à distance") */
+    ml_settings_t mls = {
+        .width = 960, .height = 544, .fps = cfg.stream_fps,
+        .bitrate_home = cfg.stream_bitrate < 500 ? 500 : cfg.stream_bitrate > 20000 ? 20000 : cfg.stream_bitrate,
+        .bitrate_internet = cfg.stream_bitrate_internet < 500 ? 500
+                          : cfg.stream_bitrate_internet > 20000 ? 20000 : cfg.stream_bitrate_internet,
+        .gamepad = cfg.stream_gamepad,
+    };
+    ml_init("ux0:data/AirVita/moonlight", cfg.name);
+    ml_set_settings(&mls);
+
     if (start_airplay() < 0) {
-        draw_message(font, "AirVita", "Erreur : le serveur AirPlay n'a pas démarré (voir ux0:data/AirVita/log.txt).");
+        draw_message(font, "AirVita", "Le serveur AirPlay n'a pas démarré (voir ux0:data/AirVita/log.txt).", 0);
         sceKernelDelayThread(5 * 1000 * 1000);
         goto out;
     }
@@ -772,8 +1155,15 @@ int main(void)
     unsigned int frame_no = 0;
     int auto_mirror_done = !cfg.auto_mirror;
     int apps_page = 0, app_mode = APP_MODE_OPEN, list_open = 0;
+    int screen_page = 0;
     mac_app_t apps[MAC_REMOTE_MAX_APPS];
     int app_count = 0;
+    int ml_page = 0, ml_internet = 0, was_streaming = 0;
+    unsigned int stream_frames = 0;
+    /* trackpad while streaming */
+    int tp_down = 0, tp_x = 0, tp_y = 0, tp_moved = 0, tp_fingers = 0;
+    float tp_rx = 0.0f, tp_ry = 0.0f;
+    SceUInt64 tp_start = 0;
 
     for (;;) {
         sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
@@ -796,13 +1186,105 @@ int main(void)
         uint8_t touch_buttons = rear_touch_buttons(&rear);
         int pair_touched = 0;
 
-        /* front touchscreen: overlay buttons, or a tap to show the overlay */
-        if (front.reportNum == 0) {
+        int streaming_now = ml_streaming();
+        if (streaming_now && !was_streaming) {
+            stream_frames = 0;
+            tp_down = 0;
+        }
+        was_streaming = streaming_now;
+        if (streaming_now) stream_frames++;
+
+        /* front touchscreen */
+        if (streaming_now) {
+            /* trackpad: slide = mouse, short tap = left click, two-finger tap = right click */
+            if (front.reportNum > 0) {
+                int x = front.report[0].x, y = front.report[0].y;   /* 1920 x 1088 */
+                if (!tp_down) {
+                    tp_down = 1;
+                    tp_x = x;
+                    tp_y = y;
+                    tp_moved = 0;
+                    tp_fingers = front.reportNum;
+                    tp_rx = tp_ry = 0.0f;
+                    tp_start = sceKernelGetProcessTimeWide();
+                } else {
+                    if ((int) front.reportNum > tp_fingers) tp_fingers = front.reportNum;
+                    float dx = (x - tp_x) * 0.75f + tp_rx, dy = (y - tp_y) * 0.75f + tp_ry;
+                    int ix = (int) dx, iy = (int) dy;
+                    tp_rx = dx - ix;
+                    tp_ry = dy - iy;
+                    tp_moved += abs(x - tp_x) + abs(y - tp_y);
+                    tp_x = x;
+                    tp_y = y;
+                    if (tp_fingers == 1) ml_mouse_move(ix, iy);
+                }
+            } else if (tp_down) {
+                tp_down = 0;
+                if (tp_moved < 24 && sceKernelGetProcessTimeWide() - tp_start < 250000) {
+                    int button = tp_fingers >= 2 ? 3 : 1;
+                    ml_mouse_button(button, 1);
+                    ml_mouse_button(button, 0);
+                }
+            }
+            front_latched = front.reportNum > 0;
+        } else if (front.reportNum == 0) {
             front_latched = 0;
+        } else if (ml_page) {
+            int x = front.report[0].x / 2;
+            int y = front.report[0].y / 2;
+            if (!front_latched) {
+                ml_state_t st = ml_state();
+                ml_app_t games[ML_MAX_APPS];
+                int current = 0;
+                int n = st == ML_READY ? ml_get_apps(games, ML_MAX_APPS, &current) : 0;
+                for (int i = 0; i < n; i++) {
+                    button_t b = { APP_X(i), APP_Y(i), APP_W, APP_H, NULL };
+                    if (point_in(&b, x, y)) ml_request_start(games[i].id);
+                }
+                if (point_in(&ml_buttons[MLB_WHERE], x, y)) {
+                    ml_internet = !ml_internet;
+                    ml_connect(ml_internet);
+                } else if (point_in(&ml_buttons[MLB_MAIN], x, y)) {
+                    if (st == ML_NEED_PAIR) ml_request_pair();
+                    else ml_connect(ml_internet);
+                } else if (point_in(&ml_buttons[MLB_SECOND], x, y)) {
+                    if (st == ML_READY && current) {
+                        ml_request_stop(1);   /* closes the game on the Mac */
+                    } else if (moonlight_ok) {
+                        LOG("starting Moonlight (%s)", cfg.moonlight_id);
+                        launch_moonlight = 1;
+                        draw_message(font, "Jouer à distance", "Ouverture de l'appli Moonlight...", 1);
+                        break;
+                    }
+                } else if (point_in(&ml_buttons[MLB_BACK], x, y)) {
+                    ml_page = 0;
+                }
+            }
+            front_latched = 1;
         } else {
             int x = front.report[0].x / 2;
             int y = front.report[0].y / 2;
-            if (apps_page) {
+            if (screen_page) {
+                if (!front_latched && !mac_remote_busy()) {
+                    mac_screen_t list[MAC_REMOTE_MAX_SCREENS];
+                    int n = mac_remote_get_screens(list, MAC_REMOTE_MAX_SCREENS, NULL, 0, NULL, NULL);
+                    for (int i = 0; i < 1 + n && i < SCR_ENTRIES; i++) {
+                        button_t b = { SCR_X(i), SCR_Y(i), SCR_W, SCR_H, NULL };
+                        if (!point_in(&b, x, y)) continue;
+                        if (i == 0) {
+                            mac_remote_request_screen("ext");
+                        } else {
+                            char id[16];
+                            snprintf(id, sizeof(id), "%u", list[i - 1].id);
+                            mac_remote_request_screen(id);
+                        }
+                    }
+                    if (point_in(&screen_buttons[SCB_REFRESH], x, y)) mac_remote_request_screens();
+                    else if (point_in(&screen_buttons[SCB_AUTO], x, y)) mac_remote_request_screen("auto");
+                }
+                if (!front_latched && point_in(&screen_buttons[SCB_BACK], x, y)) screen_page = 0;
+                front_latched = 1;
+            } else if (apps_page) {
                 if (!front_latched) {
                     for (int i = 0; i < app_count; i++) {
                         button_t b = { APP_X(i), APP_Y(i), APP_W, APP_H, NULL };
@@ -858,6 +1340,16 @@ int main(void)
                     } else if (point_in(&buttons[BTN_HIDE], x, y)) {
                         if (mirroring) overlay = 0;
                         else mac_remote_request_mirror(1);   /* the Mac agent starts AirPlay */
+                    } else if (point_in(&buttons[BTN_REMOTE], x, y)) {
+                        moonlight_ok = moonlight_installed();
+                        ml_page = 1;
+                        /* at home when the agent knows the Mac, otherwise through the box */
+                        char home[64];
+                        ml_internet = !ml_home_address(home, sizeof(home)) && cfg.internet_host[0];
+                        if (ml_state() == ML_IDLE || ml_state() == ML_ERROR) ml_connect(ml_internet);
+                    } else if (point_in(&screen_button, x, y)) {
+                        screen_page = 1;
+                        mac_remote_request_screens();
                     } else if (point_in(&buttons[BTN_APPS], x, y)) {
                         apps_page = 1;
                         app_mode = list_open ? APP_MODE_SHOW : APP_MODE_OPEN;
@@ -871,6 +1363,7 @@ int main(void)
 
         uint32_t sticks = (uint32_t) pad.lx | ((uint32_t) pad.ly << 8) |
                           ((uint32_t) pad.rx << 16) | ((uint32_t) pad.ry << 24);
+        if (streaming_now) ml_controller(pad.buttons, pad.lx, pad.ly, pad.rx, pad.ry, touch_buttons);
         if (cfg.pad_wifi) {
             pad_wifi_submit(pad.buttons, sticks, touch_buttons | cfg.options, 1);
             gate_ok = pad_wifi_ready();
@@ -897,7 +1390,8 @@ int main(void)
 
         /* look for the Mac agent while nothing is mirrored (every 4 s) */
         frame_no++;
-        if (!mirroring && connections == 0 && !apps_page && !mac_remote_busy() && frame_no % 240 == 1)
+        if (!mirroring && connections == 0 && !apps_page && !screen_page && !streaming_now && !mac_remote_busy() &&
+            frame_no % 240 == 1)
             mac_remote_request_discover();
         if (!auto_mirror_done && !mirroring && connections == 0 && !mac_remote_busy() &&
             mac_remote_get_detected(NULL, 0, NULL, 0)) {
@@ -911,8 +1405,15 @@ int main(void)
 
         vita2d_start_drawing();
         vita2d_clear_screen();
-        if (mirroring) video_draw();
-        if (apps_page) {
+        ui_begin_frame();
+        if (mirroring || streaming_now) video_draw();
+        if (streaming_now) {
+            draw_stream_hud(font, stream_frames, exit_hold);
+        } else if (ml_page) {
+            draw_moonlight_page(font, ml_internet, exit_hold);
+        } else if (screen_page) {
+            draw_screens_page(font, exit_hold);
+        } else if (apps_page) {
             app_count = mac_remote_get_apps(apps, MAC_REMOTE_MAX_APPS);
             draw_apps_page(font, apps, app_count, list_open, app_mode, exit_hold);
         } else if (show_overlay) {
@@ -922,12 +1423,27 @@ int main(void)
         vita2d_wait_rendering_done();
         vita2d_swap_buffers();
 
-        if (exit_hold >= HOLD_FRAMES) break;
+        if (exit_hold >= HOLD_FRAMES) {
+            if (!streaming_now) break;
+            /* while playing, SELECT + START leaves the game (it keeps running on the Mac) */
+            ml_request_stop(0);
+            ml_page = 1;
+            exit_hold = 0;
+            for (int i = 0; i < 120 && ml_streaming(); i++) sceKernelDelayThread(25 * 1000);
+            /* wait for the buttons to be released, so AirVita does not quit too */
+            do {
+                sceCtrlPeekBufferPositive(0, &pad, 1);
+                sceKernelDelayThread(16 * 1000);
+            } while (pad.buttons & (SCE_CTRL_SELECT | SCE_CTRL_START));
+        }
     }
 
 out:
     LOG("AirVita exiting");
+    ml_fini();
     vitaNsPadDisable();
+    vita2d_wait_rendering_done();
+    mac_remote_free_icons();
     mac_remote_fini();
     pad_wifi_fini();
     stop_airplay();
@@ -936,6 +1452,13 @@ out:
     video_fini();
     if (font) vita2d_free_pgf(font);
     vita2d_fini();
+    if (launch_moonlight) {
+        /* the system starts it once AirVita has quit */
+        char uri[64];
+        snprintf(uri, sizeof(uri), "psgm:play?titleid=%s", cfg.moonlight_id);
+        int r = sceAppMgrLaunchAppByUri(0xFFFFF, uri);
+        LOG("launch %s: 0x%08X", uri, r);
+    }
     log_close();
     sceKernelExitProcess(0);
     return 0;

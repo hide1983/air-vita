@@ -10,8 +10,18 @@
  *           (window moved to the Vita screen and put in full screen)
  *       RUNNING                      -> RUN <pid> <name> ... END   (open applications)
  *       SHOWPID <pid> / QUITPID <pid>-> OK <detail> | ERR <reason>
+ *       ICON <name> / ICONPID <pid>  -> PNG <bytes>, then <bytes> of PNG | ERR <reason>
+ *       SUNPIN <4 digits> <name>     -> OK | ERR <reason>
+ *           (the Vita's built-in Moonlight client is pairing: type its PIN into
+ *            Sunshine through its web API, login in sunshine.netrc)
+ *           (48x48 application icon, for the Vita list)
  *       MIRROR <0|1>                 -> OK <detail> | ERR <reason>
  *           (start / stop AirPlay screen mirroring to this Vita)
+ *       SCREENS                      -> SCREEN <id> <main> <w> <h> <name> ...
+ *                                       VITA <id|0> <mirrored screen|0>, CUR <choice>, END
+ *       SCREEN <main|ext|id|auto>    -> OK <detail> | ERR <reason>
+ *           (Mac screen copied on the Vita, or ext = separate display; kept in
+ *            screen.txt and applied again after each MIRROR 1; auto = let macOS choose)
  *       PING                         -> PONG
  *       BYE
  *   UDP 47801 : discovery, "AIRVITA? 1" -> "AIRVITA! 1 47800 <mac name>"
@@ -59,6 +69,8 @@ extern char **environ;
 #define MAX_APPS     12
 #define MAX_LINE     512
 #define TOKEN_LEN    32
+#define ICON_SIZE    48
+#define ICON_MAX     (256 * 1024)
 
 typedef struct {
     char name[64];       /* shown on the Vita */
@@ -69,6 +81,9 @@ typedef struct {
 static char data_dir[1024];
 static char apps_path[1200];
 static char tokens_path[1200];
+static char icons_dir[1200];
+static char sunshine_netrc[1200];
+static char screen_path[1200];
 static char mac_name[128] = "Mac";
 static char self_path[PATH_MAX];
 
@@ -211,6 +226,16 @@ static int load_apps(app_t *apps)
         while (n < MAX_APPS && fgets(line, sizeof(line), f)) {
             trim(line);
             if (!line[0] || line[0] == '#') continue;
+            /* "target|name shown on the Vita" (written by the installer) */
+            char label[64] = "";
+            char *bar = strchr(line, '|');
+            if (bar) {
+                *bar = 0;
+                snprintf(label, sizeof(label), "%s", bar + 1);
+                trim(label);
+                trim(line);
+                if (!line[0]) continue;
+            }
             size_t len = strlen(line);
             if (len > 4 && !strcmp(line + len - 4, ".app") && line[0] != '/') line[len - 4] = 0;
             app_t *a = &apps[n];
@@ -226,6 +251,7 @@ static int load_apps(app_t *apps)
             } else {
                 snprintf(a->name, sizeof(a->name), "%s", line);
             }
+            if (label[0]) snprintf(a->name, sizeof(a->name), "%s", label);
             n++;
         }
         fclose(f);
@@ -309,6 +335,20 @@ int airvita_mirror_main(const char *device, int on)
     return 1;
 }
 
+int airvita_screens_main(const char *hint)
+{
+    (void) hint;
+    printf("SCREEN 1 1 1512 982 Écran intégré\nSCREEN 7 0 2560 1440 DELL U2723QE\nVITA 9 1\nOK 2\n");   /* host test only */
+    return 0;
+}
+
+int airvita_screen_main(const char *hint, const char *choice, int wait_s)
+{
+    (void) hint; (void) wait_s;
+    printf("# test %s\nOK test %s\n", choice, choice);
+    return 0;
+}
+
 int airvita_running_main(void)
 {
     printf("RUN 4242 Test App\nRUN 4343 Autre\nOK 2\n");   /* host test only */
@@ -325,6 +365,13 @@ int airvita_show_pid_main(pid_t pid, const char *screen_hint)
 {
     (void) screen_hint;
     printf("ERR SHOWPID %d needs macOS\n", (int) pid);
+    return 1;
+}
+
+int airvita_icon_main(const char *target, int is_path, pid_t pid, int size, const char *out_path)
+{
+    (void) target; (void) is_path; (void) pid; (void) size; (void) out_path;
+    printf("ERR ICON needs macOS\n");
     return 1;
 }
 #endif
@@ -368,6 +415,25 @@ static int run_helper(char *const argv[], const char *what, char *reply, size_t 
     return ret;
 }
 
+/* POST /api/pin to Sunshine (https://localhost:47990), retried while the Vita's
+ * pairing request reaches Sunshine. Login: "machine localhost login .. password .."
+ * in sunshine.netrc, written by the installer. Recent Sunshine wants a CSRF token. */
+static const char sunpin_script[] =
+    "pin=\"$1\"; name=\"$2\"; netrc=\"$3\"; base=https://localhost:47990\n"
+    "[ -f \"$netrc\" ] || { echo \"ERR identifiant Sunshine inconnu : le saisir dans l'assistant (étape À distance), ou taper le code dans Sunshine\"; exit 0; }\n"
+    "i=0; out=\n"
+    "while [ $i -lt 25 ]; do\n"
+    "  tok=$(/usr/bin/curl -sk --max-time 5 --netrc-file \"$netrc\" \"$base/api/csrf-token\" 2>/dev/null"
+    " | /usr/bin/sed -n 's/.*\"[A-Za-z_]*[Tt]oken\"[ ]*:[ ]*\"\\([^\"]*\\)\".*/\\1/p')\n"
+    "  out=$(/usr/bin/curl -sk --max-time 5 --netrc-file \"$netrc\" -w ' HTTP%{http_code}'"
+    " -H 'Content-Type: application/json' ${tok:+-H \"X-CSRF-Token: $tok\"}"
+    " -X POST -d \"{\\\"pin\\\":\\\"$pin\\\",\\\"name\\\":\\\"$name\\\"}\" \"$base/api/pin\" 2>&1)\n"
+    "  case \"$out\" in *HTTP401*) echo \"ERR identifiant Sunshine refusé (le corriger dans l'assistant)\"; exit 0;; esac\n"
+    "  case \"$out\" in *true*) echo \"OK code accepté par Sunshine\"; exit 0;; esac\n"
+    "  i=$((i+1)); sleep 1\n"
+    "done\n"
+    "echo \"ERR Sunshine n'a pas pris le code : le taper dans Sunshine > PIN ($(echo \"$out\" | tr -d '\\n' | cut -c1-80))\"\n";
+
 static int show_app(const app_t *a, const char *vita_name, char *reply, size_t reply_len)
 {
     char *argv[] = { self_path, "--show", (char *) a->target, a->is_path ? "1" : "0",
@@ -387,18 +453,86 @@ static int mirror(const char *vita_name, int on, char *reply, size_t reply_len)
     return ret;
 }
 
+/* ---- which Mac screen the Vita shows (screen.txt: main | ext | <display id>) ---- */
+
+static int valid_screen_choice(const char *c)
+{
+    if (!strcmp(c, "main") || !strcmp(c, "ext")) return 1;
+    if (!c[0] || strlen(c) > 10) return 0;
+    for (const char *p = c; *p; p++) if (!isdigit((unsigned char) *p)) return 0;
+    return strtoul(c, NULL, 10) != 0;
+}
+
+/* 1 if the user chose a screen, otherwise macOS decides */
+static int load_screen_choice(char *out, size_t len)
+{
+    out[0] = 0;
+    FILE *f = fopen(screen_path, "r");
+    if (!f) return 0;
+    if (!fgets(out, (int) len, f)) out[0] = 0;
+    fclose(f);
+    trim(out);
+    if (!valid_screen_choice(out)) out[0] = 0;
+    return out[0] != 0;
+}
+
+static int save_screen_choice(const char *choice)
+{
+    if (!choice) return unlink(screen_path) == 0 || errno == ENOENT ? 0 : -1;
+    FILE *f = fopen(screen_path, "w");
+    if (!f) return -1;
+    fprintf(f, "%s\n", choice);
+    return fclose(f);
+}
+
+/* returns the helper status (4: the Vita display is not there) */
+static int apply_screen(const char *vita_name, const char *choice, int wait_s, char *reply, size_t reply_len)
+{
+    char wait[16];
+    snprintf(wait, sizeof(wait), "%d", wait_s);
+    char *argv[] = { self_path, "--screen", (char *) vita_name, (char *) choice, wait, NULL };
+    pthread_mutex_lock(&mirror_lock);
+    int ret = run_helper(argv, "screen", reply, reply_len);
+    pthread_mutex_unlock(&mirror_lock);
+    return ret;
+}
+
+/* after MIRROR 1: wait for the AirPlay display, then apply the saved choice */
+static void *screen_after_mirror(void *arg)
+{
+    char *vita_name = arg;
+    char choice[32], reply[300];
+    if (load_screen_choice(choice, sizeof(choice))) {
+        apply_screen(vita_name, choice, 20, reply, sizeof(reply));
+        logmsg("screen \"%s\" for \"%s\" after mirroring: %s", choice, vita_name, reply);
+    }
+    free(vita_name);
+    return NULL;
+}
+
+/* polite quit of the running application (helper --quitpid), never launches it */
 static int quit_app(const app_t *a, char *err, size_t err_len)
 {
-    char *argv[] = {
-        "/usr/bin/osascript",
-        "-e", "on run argv",
-        "-e", "tell application (item 1 of argv) to quit",
-        "-e", "end run",
-        (char *) a->name, NULL
-    };
-    int ret = run_capture(argv, err, err_len);
-    first_line(err);
-    return ret;
+    pid_t pids[16];
+    int n = airvita_find_app_pids(a->target, a->is_path, pids, 16);
+    if (n <= 0) {
+        snprintf(err, err_len, "%s n'est pas ouverte", a->name);
+        return 1;
+    }
+    char reply[300] = "";
+    for (int i = 0; i < n; i++) {
+        char pidstr[16];
+        snprintf(pidstr, sizeof(pidstr), "%d", (int) pids[i]);
+        char *argv[] = { self_path, "--quitpid", pidstr, NULL };
+        run_helper(argv, "quitpid", reply, sizeof(reply));
+        if (!strncmp(reply, "OK", 2)) {
+            err[0] = 0;
+            return 0;
+        }
+    }
+    /* helpers of the app are not "regular" applications: keep the last reason */
+    snprintf(err, err_len, "%s", !strncmp(reply, "ERR ", 4) ? reply + 4 : reply);
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -456,6 +590,96 @@ static int recv_line(client_t *c, char *out, size_t out_len)
         if (r <= 0) return -1;
         c->len += r;
     }
+}
+
+static int send_all(client_t *c, const void *data, size_t len)
+{
+    const char *p = data;
+    while (len) {
+        ssize_t r = send(c->fd, p, len, 0);
+        if (r <= 0) {
+            if (r < 0 && errno == EINTR) continue;
+            return -1;
+        }
+        p += r;
+        len -= (size_t) r;
+    }
+    return 0;
+}
+
+/* cache file name of an apps.txt entry: icons/<hash>.png */
+static void icon_cache_path(const app_t *a, char *out, size_t out_len)
+{
+    unsigned long long h = 1469598103934665603ULL;   /* FNV-1a */
+    for (const unsigned char *p = (const unsigned char *) a->target; *p; p++) {
+        h ^= *p;
+        h *= 1099511628211ULL;
+    }
+    snprintf(out, out_len, "%s/%016llx-%d.png", icons_dir, h, ICON_SIZE);
+}
+
+static void sunshine_pin(client_t *c, const char *args)
+{
+    char pin[8] = "", name[64] = "PS Vita", reply[300];
+    int n = 0;
+    while (args[n] >= '0' && args[n] <= '9' && n < 4) {
+        pin[n] = args[n];
+        n++;
+    }
+    pin[n] = 0;
+    if (n != 4 || (args[4] && args[4] != ' ')) {
+        send_str(c, "ERR code invalide");
+        return;
+    }
+    if (args[4] == ' ') {
+        /* name goes into JSON: keep plain characters only */
+        size_t k = 0;
+        for (const char *p = args + 5; *p && k < sizeof(name) - 1; p++)
+            if (*p != '"' && *p != '\\' && (unsigned char) *p >= 0x20) name[k++] = *p;
+        if (k) name[k] = 0;
+    }
+    char *argv[] = { "/bin/sh", "-c", (char *) sunpin_script, "sh", pin, name, sunshine_netrc, NULL };
+    run_helper(argv, "sunpin", reply, sizeof(reply));
+    send_str(c, "%s", reply);
+}
+
+/* make the PNG with the helper process if needed, then send "PNG <n>" + data */
+static void send_icon(client_t *c, const app_t *a, pid_t pid)
+{
+    char path[1400], reply[300], sizestr[8], pidstr[16];
+    struct stat st;
+    mkdir(icons_dir, 0755);
+    if (a) icon_cache_path(a, path, sizeof(path));
+    else snprintf(path, sizeof(path), "%s/pid-%d.png", icons_dir, (int) pid);
+
+    if (!a || stat(path, &st) < 0 || st.st_size <= 0) {
+        snprintf(sizestr, sizeof(sizestr), "%d", ICON_SIZE);
+        snprintf(pidstr, sizeof(pidstr), "%d", a ? 0 : (int) pid);
+        char *argv[] = { self_path, "--icon", a ? (char *) a->target : "", a && a->is_path ? "1" : "0",
+                         pidstr, sizestr, path, NULL };
+        run_helper(argv, "icon", reply, sizeof(reply));
+        if (strncmp(reply, "OK", 2)) {
+            send_str(c, "%s", reply);
+            return;
+        }
+    }
+
+    FILE *f = fopen(path, "rb");
+    unsigned char *data = NULL;
+    long n = -1;
+    if (f) {
+        if (fseek(f, 0, SEEK_END) == 0) n = ftell(f);
+        rewind(f);
+        if (n > 0 && n <= ICON_MAX && (data = malloc(n)) && fread(data, 1, n, f) != (size_t) n) n = -1;
+        fclose(f);
+    }
+    if (!a) unlink(path);   /* per-pid icons are not kept */
+    if (!data || n <= 0 || n > ICON_MAX) {
+        send_str(c, "ERR icône illisible");
+    } else if (send_str(c, "PNG %ld", n) == 0) {
+        send_all(c, data, (size_t) n);
+    }
+    free(data);
 }
 
 static int token_valid(const char *t)
@@ -518,6 +742,31 @@ static int handshake(client_t *c, const char *line)
     return send_str(c, "OK %s", mac_name);
 }
 
+/* screen list for the Vita, from a fresh helper process */
+static void send_screens(client_t *c)
+{
+    char out[8192], choice[32];
+    char *argv[] = { self_path, "--screens", c->vita_name, NULL };
+    run_capture(argv, out, sizeof(out));
+    char *save = NULL;
+    int n = 0;
+    for (char *l = strtok_r(out, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        trim(l);
+        unsigned id = 0, a = 0;
+        int main_screen = 0, w = 0, h = 0, off = 0;
+        if (sscanf(l, "SCREEN %u %d %d %d %n", &id, &main_screen, &w, &h, &off) >= 4 && off > 0 && n < 8) {
+            send_str(c, "SCREEN %u %d %d %d %.60s", id, main_screen, w, h, l + off);
+            n++;
+        } else if (sscanf(l, "VITA %u %u", &id, &a) == 2) {
+            send_str(c, "VITA %u %u", id, a);
+        } else if (strncmp(l, "OK", 2) && l[0]) {
+            logmsg("  screens: %s", l);
+        }
+    }
+    send_str(c, "CUR %s", load_screen_choice(choice, sizeof(choice)) ? choice : "auto");
+    send_str(c, "END");
+}
+
 /* open applications, from a fresh helper process */
 static void send_running(client_t *c)
 {
@@ -567,6 +816,18 @@ static void *client_thread(void *arg)
             send_str(c, "%s", reply);
         } else if (!strcmp(line, "RUNNING")) {
             send_running(c);
+        } else if (!strncmp(line, "ICON ", 5)) {
+            int n = load_apps(apps);
+            const app_t *a = find_app(apps, n, line + 5);
+            if (a) send_icon(c, a, 0);
+            else send_str(c, "ERR non autorisée (absente de apps.txt)");
+        } else if (!strncmp(line, "SUNPIN ", 7)) {
+            logmsg("sunpin for %s", c->ip);
+            sunshine_pin(c, line + 7);
+        } else if (!strncmp(line, "ICONPID ", 8)) {
+            int pid = atoi(line + 8);
+            if (pid > 1) send_icon(c, NULL, (pid_t) pid);
+            else send_str(c, "ERR pid invalide");
         } else if (!strncmp(line, "SHOWPID ", 8) || !strncmp(line, "QUITPID ", 8)) {
             int show = line[0] == 'S';
             int pid = atoi(line + 8);
@@ -587,6 +848,33 @@ static void *client_thread(void *arg)
             mirror(c->vita_name, on, reply, sizeof(reply));
             logmsg("mirror %s to \"%s\" for %s: %s", on ? "on" : "off", c->vita_name, c->ip, reply);
             send_str(c, "%s", reply);
+            if (on && !strncmp(reply, "OK", 2)) {
+                /* the screen chosen on the Vita, once the AirPlay display is there */
+                pthread_t t;
+                char *name = strdup(c->vita_name);
+                if (name && pthread_create(&t, NULL, screen_after_mirror, name) == 0) pthread_detach(t);
+                else free(name);
+            }
+        } else if (!strcmp(line, "SCREENS")) {
+            send_screens(c);
+        } else if (!strncmp(line, "SCREEN ", 7)) {
+            const char *choice = line + 7;
+            char reply[300];
+            if (!strcmp(choice, "auto")) {
+                save_screen_choice(NULL);
+                logmsg("screen: macOS chooses again (for %s)", c->ip);
+                send_str(c, "OK réglage de macOS (à la prochaine recopie)");
+                continue;
+            }
+            if (!valid_screen_choice(choice)) {
+                send_str(c, "ERR choix d'écran invalide");
+                continue;
+            }
+            if (save_screen_choice(choice) < 0) logmsg("cannot write %s: %s", screen_path, strerror(errno));
+            int ret = apply_screen(c->vita_name, choice, 2, reply, sizeof(reply));
+            logmsg("screen \"%s\" for \"%s\" (%s): %s", choice, c->vita_name, c->ip, reply);
+            if (ret == 4) send_str(c, "OK choix enregistré : appliqué au lancement de la recopie");
+            else send_str(c, "%s", reply);
         } else if (!strncmp(line, "OPEN ", 5) || !strncmp(line, "QUIT ", 5)) {
             int open = line[0] == 'O';
             int n = load_apps(apps);
@@ -704,12 +992,19 @@ int main(int argc, char **argv_main)
         return airvita_show_main(argv_main[2], atoi(argv_main[3]), argv_main[4]);
     if (argc >= 4 && !strcmp(argv_main[1], "--mirror"))
         return airvita_mirror_main(argv_main[2], atoi(argv_main[3]));
+    if (argc >= 3 && !strcmp(argv_main[1], "--screens"))
+        return airvita_screens_main(argv_main[2]);
+    if (argc >= 5 && !strcmp(argv_main[1], "--screen"))
+        return airvita_screen_main(argv_main[2], argv_main[3], atoi(argv_main[4]));
     if (argc >= 2 && !strcmp(argv_main[1], "--running"))
         return airvita_running_main();
     if (argc >= 3 && !strcmp(argv_main[1], "--quitpid"))
         return airvita_quit_pid_main((pid_t) atoi(argv_main[2]));
     if (argc >= 4 && !strcmp(argv_main[1], "--showpid"))
         return airvita_show_pid_main((pid_t) atoi(argv_main[2]), argv_main[3]);
+    if (argc >= 7 && !strcmp(argv_main[1], "--icon"))
+        return airvita_icon_main(argv_main[2], atoi(argv_main[3]), (pid_t) atoi(argv_main[4]),
+                                 atoi(argv_main[5]), argv_main[6]);
 
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stderr, NULL, _IOLBF, 0);
@@ -732,6 +1027,9 @@ int main(int argc, char **argv_main)
     snprintf(data_dir, sizeof(data_dir), "%s/Library/Application Support/AirVita", home);
     snprintf(apps_path, sizeof(apps_path), "%s/apps.txt", data_dir);
     snprintf(tokens_path, sizeof(tokens_path), "%s/tokens.txt", data_dir);
+    snprintf(icons_dir, sizeof(icons_dir), "%s/icons", data_dir);
+    snprintf(sunshine_netrc, sizeof(sunshine_netrc), "%s/sunshine.netrc", data_dir);
+    snprintf(screen_path, sizeof(screen_path), "%s/screen.txt", data_dir);
     ensure_files();
 
     char out[128];

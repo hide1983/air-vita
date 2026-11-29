@@ -49,6 +49,9 @@ static volatile int running;
 static unsigned target_frames;
 static unsigned slack_frames;
 
+static volatile int out_rate = AUDIO_RATE;      /* rate of the port */
+static volatile int wanted_rate = AUDIO_RATE;   /* set by the decoder side */
+
 static volatile float gain = 1.0f;
 static volatile float volume_db = 0.0f;
 
@@ -92,6 +95,13 @@ static int audio_thread(SceSize args, void *argp)
     bool playing = false;
 
     while (running) {
+        if (wanted_rate != out_rate) {
+            /* AirPlay (44.1 kHz) <-> Moonlight (48 kHz): the port follows */
+            int r = sceAudioOutSetConfig(port, -1, wanted_rate, -1);
+            LOG("audio: output %d Hz (0x%08X)", wanted_rate, r);
+            out_rate = wanted_rate;
+            playing = false;
+        }
         ring_lock_acquire();
         uint32_t fill = ring_wr - ring_rd;
 
@@ -142,6 +152,7 @@ static const char *ct_name(int ct)
     case 2: return "ALAC";
     case 4: return "AAC-LC";
     case 8: return "AAC-ELD";
+    case AUDIO_CT_OPUS: return "Opus";
     default: return "?";
     }
 }
@@ -169,6 +180,10 @@ static bool frame_looks_valid(const unsigned char *data, int ct)
 /* codec configurations, from UxPlay's audio_renderer.c */
 static const uint8_t asc_aac_eld[] = { 0xf8, 0xe8, 0x50, 0x00 };   /* ELD 44100/2, 480 spf */
 static const uint8_t asc_aac_lc[] = { 0x12, 0x10 };                 /* LC 44100/2, 1024 spf */
+/* OpusHead: version 1, 2 channels, no pre-skip, 48000 Hz, family 0 */
+static const uint8_t opus_head[] = {
+    'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 1, 2, 0, 0, 0x80, 0xbb, 0, 0, 0, 0, 0,
+};
 static const uint8_t alac_cookie[] = {                              /* ALAC 44100/16/2, 352 spf */
     0x00, 0x00, 0x00, 0x24, 0x61, 0x6c, 0x61, 0x63, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x01, 0x60, 0x00, 0x10, 0x28, 0x0a, 0x0e, 0x02, 0x00, 0xff,
@@ -205,6 +220,7 @@ static int decoder_open(int ct)
     case 8: id = AV_CODEC_ID_AAC;  extra = asc_aac_eld; extra_len = sizeof(asc_aac_eld); break;
     case 4: id = AV_CODEC_ID_AAC;  extra = asc_aac_lc;  extra_len = sizeof(asc_aac_lc);  break;
     case 2: id = AV_CODEC_ID_ALAC; extra = alac_cookie; extra_len = sizeof(alac_cookie); break;
+    case AUDIO_CT_OPUS: id = AV_CODEC_ID_OPUS; extra = opus_head; extra_len = sizeof(opus_head); break;
     default:
         LOG("audio: format ct=%d not supported", ct);
         return -1;
@@ -224,7 +240,7 @@ static int decoder_open(int ct)
     if (!dec->extradata) goto fail;
     memcpy(dec->extradata, extra, extra_len);
     dec->extradata_size = extra_len;
-    dec->sample_rate = AUDIO_RATE;
+    dec->sample_rate = ct == AUDIO_CT_OPUS ? 48000 : AUDIO_RATE;
     av_channel_layout_default(&dec->ch_layout, 2);
     dec->thread_count = 1;
 
@@ -407,6 +423,13 @@ void audio_submit(const unsigned char *data, int len, unsigned char ct)
 
     if (ct != dec_ct) {
         if (ct == dec_failed_ct) return;
+        int rate = ct == AUDIO_CT_OPUS ? 48000 : AUDIO_RATE;
+        if (rate != wanted_rate) {
+            ring_lock_acquire();
+            ring_rd = ring_wr;          /* samples of the other rate */
+            ring_lock_release();
+            wanted_rate = rate;
+        }
         if (decoder_open(ct) < 0) {
             dec_failed_ct = ct;
             return;
@@ -442,6 +465,11 @@ void audio_submit(const unsigned char *data, int len, unsigned char ct)
 #else
     (void) ct;
 #endif
+}
+
+int audio_ready(void)
+{
+    return port >= 0;
 }
 
 void audio_flush(void)

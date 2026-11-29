@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.13)
 
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   if(DEFINED ENV{VITASDK})
@@ -100,6 +100,62 @@ if(AIRVITA_AUDIO)
 endif()
 
 # ---------------------------------------------------------------------------
+# Built-in Moonlight client ("Jouer à distance", Sunshine on the Mac):
+# moonlight-common-c + libgamestream in third_party/ (vdpm curl expat)
+# ---------------------------------------------------------------------------
+option(AIRVITA_MOONLIGHT "Built-in Moonlight client (needs curl and expat from vdpm; curl brings openssl-1.1.1)" ON)
+set(AIRVITA_HAVE_MOONLIGHT OFF)
+set(AIRVITA_MOONLIGHT_LIBS "")
+if(AIRVITA_MOONLIGHT)
+  find_path(CURL_INCLUDE_DIR curl/curl.h)
+  find_library(CURL_LIBRARY curl)
+  find_library(EXPAT_LIBRARY expat)
+  find_library(SSL_LIBRARY ssl)
+  find_library(CRYPTO_LIBRARY crypto)
+  if(CURL_INCLUDE_DIR AND CURL_LIBRARY AND EXPAT_LIBRARY AND SSL_LIBRARY AND CRYPTO_LIBRARY)
+    set(AIRVITA_HAVE_MOONLIGHT ON)
+
+    # moonlight-common-c (RTSP, video/audio streams, ENet control, input)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    add_subdirectory(third_party/moonlight-common-c)
+    target_compile_options(moonlight-common-c PRIVATE -Wno-error)
+    target_compile_options(enet PRIVATE -Wno-error
+      -include ${CMAKE_SOURCE_DIR}/third_party/enet_vita_compat.h)
+
+    # libgamestream (serverinfo, pairing, app list, launch)
+    add_library(gamestream STATIC
+      third_party/libgamestream/client.c
+      third_party/libgamestream/http.c
+      third_party/libgamestream/mkcert.c
+      third_party/libgamestream/xml.c
+    )
+    target_include_directories(gamestream PRIVATE
+      ${CMAKE_SOURCE_DIR}/third_party/libgamestream
+      ${CMAKE_SOURCE_DIR}/third_party/moonlight-common-c/src
+      ${CURL_INCLUDE_DIR}
+    )
+    target_compile_options(gamestream PRIVATE -O2 -std=gnu11 -Wno-deprecated-declarations
+      -include ${CMAKE_SOURCE_DIR}/third_party/libgamestream/vita_compat.h)
+
+    # curl from vdpm may also want these
+    find_library(ZSTD_LIBRARY zstd)
+    find_library(NGHTTP2_LIBRARY nghttp2)
+    set(AIRVITA_MOONLIGHT_LIBS gamestream moonlight-common-c enet ${CURL_LIBRARY})
+    if(NGHTTP2_LIBRARY)
+      list(APPEND AIRVITA_MOONLIGHT_LIBS ${NGHTTP2_LIBRARY})
+    endif()
+    list(APPEND AIRVITA_MOONLIGHT_LIBS ${SSL_LIBRARY} ${CRYPTO_LIBRARY} ${EXPAT_LIBRARY})
+    if(ZSTD_LIBRARY)
+      list(APPEND AIRVITA_MOONLIGHT_LIBS ${ZSTD_LIBRARY})
+    endif()
+    message(STATUS "AirVita Moonlight: built in (${CURL_LIBRARY})")
+  else()
+    message(WARNING "AirVita Moonlight: curl/openssl/expat not found, building WITHOUT the "
+                    "built-in Moonlight client. Install them with: vdpm curl expat")
+  endif()
+endif()
+
+# ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
 add_executable(${PROJECT_NAME}
@@ -111,6 +167,8 @@ add_executable(${PROJECT_NAME}
   src/audio_vita.c
   src/mac_remote.c
   src/pad_wifi.c
+  src/ui.c
+  src/moonlight.c
 )
 target_include_directories(${PROJECT_NAME} BEFORE PRIVATE
   ${CMAKE_SOURCE_DIR}/src
@@ -119,6 +177,15 @@ target_include_directories(${PROJECT_NAME} BEFORE PRIVATE
   ${VITA_NS_CONTROLLER_DIR}/protocol
 )
 target_compile_options(${PROJECT_NAME} PRIVATE -O2 -std=gnu11 -Wall)
+# room for vita-elf-create's module tables before the data segment (see sce_gap.ld)
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,-T,${CMAKE_SOURCE_DIR}/sce_gap.ld)
+set_target_properties(${PROJECT_NAME} PROPERTIES LINK_DEPENDS ${CMAKE_SOURCE_DIR}/sce_gap.ld)
+if(AIRVITA_HAVE_MOONLIGHT)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE AIRVITA_HAVE_MOONLIGHT)
+  target_include_directories(${PROJECT_NAME} PRIVATE
+    ${CMAKE_SOURCE_DIR}/third_party/moonlight-common-c/src
+    ${CMAKE_SOURCE_DIR}/third_party/libgamestream)
+endif()
 if(AIRVITA_HAVE_FFMPEG)
   target_compile_definitions(${PROJECT_NAME} PRIVATE AIRVITA_HAVE_FFMPEG)
   target_include_directories(${PROJECT_NAME} PRIVATE ${AVCODEC_INCLUDE_DIR})
@@ -127,7 +194,9 @@ endif()
 target_link_libraries(${PROJECT_NAME}
   airplay
   vita2d
+  png
   ${VITA_NS_LINK_STUB}
+  ${AIRVITA_MOONLIGHT_LIBS}
   ${AIRVITA_AUDIO_LIBS}
   crypto
   pthread

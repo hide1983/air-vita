@@ -1,0 +1,219 @@
+/*
+ * airvita-agent: choose which Mac screen the Vita shows.
+ *
+ * Once AirPlay mirroring to the Vita has started, the Vita is a display
+ * of the Mac like any other. CoreGraphics can then make it mirror one
+ * chosen screen, or turn it into a separate display (extended desktop):
+ *   CGBeginDisplayConfiguration / CGConfigureDisplayMirrorOfDisplay /
+ *   CGCompleteDisplayConfiguration.
+ *
+ * Helper processes (fresh display list each time):
+ *   airvita-agent --screens <vita name>
+ *       SCREEN <id> <main 0|1> <width> <height> <name>   (Mac screens, not the Vita)
+ *       VITA <vita display id|0> <screen it mirrors|0>
+ *       OK
+ *   airvita-agent --screen <vita name> <main|ext|id> <seconds to wait for the Vita>
+ *       "# ..." lines, then "OK <detail>" or "ERR <reason>"
+ *       exit status 4: the Vita display is not there (mirroring not started)
+ *
+ * Copyright (c) 2026 AirVita contributors. GPL-3.0-or-later.
+ */
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "airvita-window.h"
+
+#define MAX_DISPLAYS 16
+
+static uint32_t online_displays(CGDirectDisplayID *ids)
+{
+    uint32_t n = 0;
+    if (CGGetOnlineDisplayList(MAX_DISPLAYS, ids, &n) != kCGErrorSuccess) n = 0;
+    return n;
+}
+
+/* name of a display: NSScreen knows the ones that are not hidden mirrors */
+static NSString *display_name(CGDirectDisplayID d)
+{
+    for (NSScreen *s in [NSScreen screens]) {
+        NSNumber *num = s.deviceDescription[@"NSScreenNumber"];
+        if ((CGDirectDisplayID) num.unsignedIntValue != d) continue;
+        if (@available(macOS 10.15, *)) {
+            if (s.localizedName.length) return s.localizedName;
+        }
+    }
+    if (CGDisplayIsBuiltin(d)) return @"Écran intégré";
+    return [NSString stringWithFormat:@"Écran %u", d];
+}
+
+static BOOL name_matches(NSString *name, NSString *hint)
+{
+    if (hint.length && [name rangeOfString:hint options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+    return [name rangeOfString:@"Vita" options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
+
+/* the other display of the Vita's mirror set (either direction), 0 if none */
+static CGDirectDisplayID mirror_partner(CGDirectDisplayID vita, const CGDirectDisplayID *ids, uint32_t n)
+{
+    CGDirectDisplayID m = CGDisplayMirrorsDisplay(vita);
+    if (m != kCGNullDirectDisplay) return m;
+    for (uint32_t i = 0; i < n; i++)
+        if (ids[i] != vita && CGDisplayMirrorsDisplay(ids[i]) == vita) return ids[i];
+    return 0;
+}
+
+CGDirectDisplayID airvita_vita_display(const char *hint_c, CGDirectDisplayID *mirror_of)
+{
+    @autoreleasepool {
+        NSString *hint = [NSString stringWithUTF8String:hint_c ? hint_c : ""];
+        CGDirectDisplayID ids[MAX_DISPLAYS];
+        uint32_t n = online_displays(ids);
+        CGDirectDisplayID vita = 0;
+
+        /* separate display (or master of its mirror set): NSScreen has its name */
+        for (NSScreen *s in [NSScreen screens]) {
+            NSString *name = @"";
+            if (@available(macOS 10.15, *)) {
+                if (s.localizedName) name = s.localizedName;
+            }
+            if (name_matches(name, hint)) {
+                vita = (CGDirectDisplayID) [s.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+                break;
+            }
+        }
+
+        /* mirroring: the Vita is hidden behind the screen it copies, so it has
+         * no NSScreen. Take the external display that mirrors another one. */
+        if (!vita) {
+            int count = 0;
+            for (uint32_t i = 0; i < n; i++) {
+                if (CGDisplayIsBuiltin(ids[i])) continue;
+                if (CGDisplayMirrorsDisplay(ids[i]) == kCGNullDirectDisplay) continue;
+                count++;
+                if (ids[i] > vita) vita = ids[i];   /* the most recent one, usually */
+            }
+            if (count > 1) printf("# %d écrans recopiés : %u pris pour la Vita\n", count, vita);
+        }
+
+        if (mirror_of) *mirror_of = vita ? mirror_partner(vita, ids, n) : 0;
+        return vita;
+    }
+}
+
+int airvita_screens_main(const char *hint)
+{
+    @autoreleasepool {
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        CGDirectDisplayID mirror = 0;
+        CGDirectDisplayID vita = airvita_vita_display(hint, &mirror);
+        CGDirectDisplayID ids[MAX_DISPLAYS];
+        uint32_t n = online_displays(ids);
+        int listed = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            CGDirectDisplayID d = ids[i];
+            if (d == vita) continue;
+            /* a hidden mirror of another Mac screen shows the same picture */
+            CGDirectDisplayID m = CGDisplayMirrorsDisplay(d);
+            if (m != kCGNullDirectDisplay && m != vita) continue;
+            CGRect b = CGDisplayBounds(d);
+            NSString *name = [[display_name(d) componentsSeparatedByCharactersInSet:
+                               [NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
+            printf("SCREEN %u %d %.0f %.0f %s\n", d, CGDisplayIsMain(d) ? 1 : 0, b.size.width, b.size.height,
+                   name.UTF8String);
+            listed++;
+        }
+        printf("VITA %u %u\n", vita, mirror);
+        printf("OK %d\n", listed);
+        return 0;
+    }
+}
+
+int airvita_screen_main(const char *hint, const char *choice, int wait_s)
+{
+    @autoreleasepool {
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        int separate = !strcmp(choice, "ext");
+        int want_main = !strcmp(choice, "main");
+        CGDirectDisplayID wanted = separate || want_main ? 0 : (CGDirectDisplayID) strtoul(choice, NULL, 10);
+        if (!separate && !want_main && !wanted) {
+            printf("ERR choix d'écran invalide : %s\n", choice);
+            return 2;
+        }
+
+        /* the AirPlay display appears a few seconds after the mirroring starts */
+        CGDirectDisplayID mirror = 0, vita = 0;
+        for (int i = 0; i <= wait_s * 2; i++) {
+            vita = airvita_vita_display(hint, &mirror);
+            if (vita) break;
+            if (i < wait_s * 2) usleep(500 * 1000);
+        }
+        if (!vita) {
+            printf("ERR écran de la Vita introuvable (recopie arrêtée)\n");
+            return 4;
+        }
+        if (want_main) {
+            wanted = CGMainDisplayID();
+            if (wanted == vita) {
+                /* the Vita became the main display: take another one */
+                CGDirectDisplayID ids[MAX_DISPLAYS];
+                uint32_t n = online_displays(ids);
+                wanted = 0;
+                for (uint32_t i = 0; i < n && !wanted; i++)
+                    if (ids[i] != vita && CGDisplayIsBuiltin(ids[i])) wanted = ids[i];
+                for (uint32_t i = 0; i < n && !wanted; i++)
+                    if (ids[i] != vita) wanted = ids[i];
+            }
+        }
+        if (!separate) {
+            if (!wanted || wanted == vita || !CGDisplayIsOnline(wanted)) {
+                printf("ERR écran %u débranché : en choisir un autre\n", wanted);
+                return 3;
+            }
+        }
+
+        NSString *vname = display_name(vita);
+        printf("# Vita = écran %u \"%s\", recopie actuelle : %u\n", vita, vname.UTF8String, mirror);
+        if (separate ? mirror == 0 : mirror == wanted) {
+            printf("OK déjà %s\n", separate ? "en écran séparé"
+                   : [NSString stringWithFormat:@"sur « %@ »", display_name(wanted)].UTF8String);
+            return 0;
+        }
+
+        CGDisplayConfigRef cfg = NULL;
+        CGError e = CGBeginDisplayConfiguration(&cfg);
+        if (e != kCGErrorSuccess) {
+            printf("ERR configuration des écrans impossible (%d)\n", e);
+            return 5;
+        }
+        /* undo the screens that copy the Vita (Vita master of its set) */
+        CGDirectDisplayID ids[MAX_DISPLAYS];
+        uint32_t n = online_displays(ids);
+        for (uint32_t i = 0; i < n; i++)
+            if (ids[i] != vita && CGDisplayMirrorsDisplay(ids[i]) == vita)
+                CGConfigureDisplayMirrorOfDisplay(cfg, ids[i], kCGNullDirectDisplay);
+        e = CGConfigureDisplayMirrorOfDisplay(cfg, vita, separate ? kCGNullDirectDisplay : wanted);
+        if (e != kCGErrorSuccess) {
+            CGCancelDisplayConfiguration(cfg);
+            printf("ERR recopie refusée par macOS (%d)\n", e);
+            return 5;
+        }
+        e = CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
+        if (e != kCGErrorSuccess) {
+            printf("ERR macOS n'a pas appliqué le réglage (%d)\n", e);
+            return 5;
+        }
+
+        /* check (the display list settles after a moment) */
+        usleep(1500 * 1000);
+        CGDirectDisplayID now_mirror = 0;
+        CGDirectDisplayID now = airvita_vita_display(hint, &now_mirror);
+        printf("# après : Vita = %u, recopie : %u\n", now, now_mirror);
+        if (separate) printf("OK la Vita est un écran séparé\n");
+        else printf("OK la Vita recopie « %s »\n", display_name(wanted).UTF8String);
+        return 0;
+    }
+}

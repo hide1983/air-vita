@@ -3,6 +3,7 @@ build/
 dist/
 *.vpk
 *.skprx
+*.suprx
 *.velf
 *.self
 *.o
@@ -12,3 +13,6 @@ dist/
 .DS_Store
 log.txt
 *.tgz
+
+# arduino-cli downloaded by make_release.sh
+AirVita/installer/.tools/

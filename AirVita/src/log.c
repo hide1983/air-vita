@@ -44,7 +44,7 @@ void log_write(const char *fmt, ...)
         fprintf(log_file, "[%7u.%03u] %s\n", ms / 1000, ms % 1000, line);
         fflush(log_file);
     }
-    snprintf(last_line, sizeof(last_line), "%s", line);
+    snprintf(last_line, sizeof(last_line), "%.127s", line);
     pthread_mutex_unlock(&log_lock);
 }
 

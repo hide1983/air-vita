@@ -28,6 +28,9 @@
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <Preferences.h>
+#include <esp_partition.h>
+#include <esp_flash.h>
+#include <esp_wifi.h>
 #include "USB.h"
 #include "USBHID.h"
 
@@ -118,6 +121,57 @@ USBHID HID;
 WiFiUDP data_udp, discovery_udp;
 Preferences prefs;
 
+/* ------------------------------------------------------------------ */
+/* Wi-Fi settings: written by the installer in the "avcfg" sector      */
+/* (partitions.csv), otherwise the values of config.h                  */
+/* ------------------------------------------------------------------ */
+
+#define AVCFG_SUBTYPE 0x99
+#define AVCFG_SIZE    142   /* magic 8, ssid 33, password 65, name 32, crc 4 */
+
+static char cfg_ssid[33] = WIFI_SSID;
+static char cfg_password[65] = WIFI_PASSWORD;
+static char cfg_name[32] = PAD_NAME;
+static bool cfg_from_installer = false;
+
+static uint32_t crc32_calc(const uint8_t *data, size_t len)
+{
+    uint32_t crc = 0xFFFFFFFF;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
+    }
+    return ~crc;
+}
+
+static void load_installer_config()
+{
+    const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                                                           (esp_partition_subtype_t) AVCFG_SUBTYPE, "avcfg");
+    uint8_t b[AVCFG_SIZE];
+    if (part) {
+        if (esp_partition_read(part, 0, b, sizeof(b)) != ESP_OK) return;
+    } else {
+        /* built without partitions.csv: the installer writes at 0x290000 anyway */
+        if (esp_flash_read(esp_flash_default_chip, b, 0x290000, sizeof(b)) != ESP_OK) return;
+    }
+    if (memcmp(b, "AVCFG01", 8) != 0) return;
+    uint32_t crc = (uint32_t) b[138] | (uint32_t) b[139] << 8 | (uint32_t) b[140] << 16 | (uint32_t) b[141] << 24;
+    if (crc != crc32_calc(b, 138)) {
+        Serial.println("AirVita Pad: avcfg damaged, using config.h");
+        return;
+    }
+    memcpy(cfg_ssid, b + 8, 32);
+    cfg_ssid[32] = 0;
+    memcpy(cfg_password, b + 41, 64);
+    cfg_password[64] = 0;
+    if (b[106]) {
+        memcpy(cfg_name, b + 106, 31);
+        cfg_name[31] = 0;
+    }
+    cfg_from_installer = true;
+}
+
 static uint8_t controller_mac[6];
 static pad_packet_t state;            /* last accepted packet */
 static bool have_state;
@@ -128,6 +182,44 @@ static bool paired;
 static IPAddress vita_ip;
 static uint16_t vita_port;
 static uint32_t last_status_ms, last_report_us, last_rejected_status_ms;
+
+/* why the Wi-Fi connection failed (ESP-IDF reason code), shown by the LED */
+static volatile uint16_t wifi_reason;
+static uint32_t wifi_started_ms;
+static bool wifi_low_power;
+
+enum { WIFI_FAIL_NONE, WIFI_FAIL_NOT_FOUND, WIFI_FAIL_PASSWORD, WIFI_FAIL_OTHER };
+
+/* Connect, accepting what recent boxes (Freebox Ultra/Pop, Wi-Fi 6/7) ask
+ * for: WPA3 "hash-to-element" as well as the older method, protected
+ * management frames, and old WPA/TKIP networks too. */
+static void wifi_connect()
+{
+    WiFi.setMinSecurity(WIFI_AUTH_WPA_PSK);
+    WiFi.begin(cfg_ssid, cfg_password);
+    wifi_config_t conf;
+    if (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK) {
+        conf.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+        conf.sta.pmf_cfg.capable = true;
+        conf.sta.pmf_cfg.required = false;
+        conf.sta.threshold.authmode = WIFI_AUTH_WPA_PSK;
+        esp_wifi_disconnect();
+        if (esp_wifi_set_config(WIFI_IF_STA, &conf) == ESP_OK) esp_wifi_connect();
+        else WiFi.begin(cfg_ssid, cfg_password);
+    }
+}
+
+static int wifi_fail_kind()
+{
+    switch (wifi_reason) {
+    case 0: return WIFI_FAIL_NONE;
+    case 201: case 210: case 211: case 212:   /* no AP found (name, 5 GHz only, security, signal) */
+        return WIFI_FAIL_NOT_FOUND;
+    case 14: case 15: case 202: case 204:   /* MIC failure / 4-way handshake: password */
+        return WIFI_FAIL_PASSWORD;
+    default: return WIFI_FAIL_OTHER;
+    }
+}
 static uint8_t report_counter;
 static uint16_t sensor_timestamp;
 static uint32_t packets_ok, packets_rejected, reports_sent, outputs_received;
@@ -318,7 +410,7 @@ static void handle_discovery()
         buf[n] = 0;
         if (strncmp(buf, "AVPAD? 1", 8)) continue;
         char reply[96];
-        snprintf(reply, sizeof(reply), "AVPAD! 1 %d %s\n", PAD_DATA_PORT, PAD_NAME);
+        snprintf(reply, sizeof(reply), "AVPAD! 1 %d %s\n", PAD_DATA_PORT, cfg_name);
         /* answer from the data socket: the Vita then knows where to send */
         send_text(discovery_udp.remoteIP(), discovery_udp.remotePort(), reply);
         Serial.printf("discovery from %s\n", discovery_udp.remoteIP().toString().c_str());
@@ -369,20 +461,45 @@ static void handle_data()
 /* status LED (RGB LED of the DevKit boards, if any)                   */
 /* ------------------------------------------------------------------ */
 
+/* the RGB LED (WS2812) is on GPIO 48 (ESP32-S3-DevKitC-1 v1.0), 38 (v1.1)
+ * or 21 (Waveshare ESP32-S3-Zero and similar): all three are driven, they
+ * are free pins on the other boards. Many copies of the DevKitC only light
+ * it once their "RGB" pads are soldered. */
+#ifndef PAD_LED_PIN
+#ifdef RGB_BUILTIN
+#define PAD_LED_PIN RGB_BUILTIN
+#endif
+#endif
+#ifndef PAD_LED_PIN2
+#define PAD_LED_PIN2 38
+#endif
+#ifndef PAD_LED_PIN3
+#define PAD_LED_PIN3 21
+#endif
+
+static void led_write(int pin, uint8_t r, uint8_t g, uint8_t b)
+{
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    rgbLedWrite(pin, r, g, b);
+#else
+    neopixelWrite(pin, r, g, b);
+#endif
+}
+
 static void led(uint8_t r, uint8_t g, uint8_t b)
 {
-#ifdef RGB_BUILTIN
     static uint32_t last = 0xFFFFFFFF;
     uint32_t c = ((uint32_t) r << 16) | ((uint32_t) g << 8) | b;
     if (c == last) return;
     last = c;
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-    rgbLedWrite(RGB_BUILTIN, r, g, b);
-#else
-    neopixelWrite(RGB_BUILTIN, r, g, b);
+#ifdef PAD_LED_PIN
+    led_write(PAD_LED_PIN, r, g, b);
 #endif
-#else
-    (void) r; (void) g; (void) b;
+#if PAD_LED_PIN2 >= 0
+    led_write(PAD_LED_PIN2, r, g, b);
+#endif
+#if PAD_LED_PIN3 >= 0
+    led_write(PAD_LED_PIN3, r, g, b);
 #endif
 }
 
@@ -391,6 +508,7 @@ static void led(uint8_t r, uint8_t g, uint8_t b)
 void setup()
 {
     Serial.begin(115200);   /* UART port of the board, for diagnostics */
+    load_installer_config();
 
     uint64_t chip = ESP.getEfuseMac();
     for (int i = 0; i < 6; i++) controller_mac[i] = (uint8_t) (chip >> (8 * i));
@@ -413,12 +531,22 @@ void setup()
     WiFi.setHostname("airvita-pad");
     WiFi.setSleep(false);          /* Wi-Fi power saving delays packets by up to 100 ms */
     WiFi.setAutoReconnect(true);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+        (void) event;
+        wifi_reason = info.wifi_sta_disconnected.reason;
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+        (void) event; (void) info;
+        wifi_reason = 0;
+    }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+    wifi_connect();
+    wifi_started_ms = millis();
 
     data_udp.begin(PAD_DATA_PORT);
     discovery_udp.begin(PAD_DISCOVERY_PORT);
 
-    Serial.printf("AirVita Pad: %s, paired=%d\n", PAD_NAME, paired);
+    Serial.printf("AirVita Pad: %s, Wi-Fi \"%s\" (%s), paired=%d\n", cfg_name, cfg_ssid,
+                  cfg_from_installer ? "installer" : "config.h", paired);
 }
 
 void loop()
@@ -428,6 +556,20 @@ void loop()
     uint32_t now = millis();
 
     wl_status_t wifi = WiFi.status();
+
+    /* small boards (ESP32-S3-Zero, Super Mini...) often cannot finish the
+     * connection at full transmit power (it also looks like a password
+     * error): every 20 s without Wi-Fi, switch between reduced and full power */
+    if (wifi != WL_CONNECTED && now - wifi_started_ms > 20000) {
+        wifi_low_power = !wifi_low_power;
+        wifi_started_ms = now;
+        Serial.printf("Wi-Fi not connected (reason %u): retrying at %s power\n", (unsigned) wifi_reason,
+                      wifi_low_power ? "reduced" : "full");
+        WiFi.disconnect();
+        WiFi.setTxPower(wifi_low_power ? WIFI_POWER_8_5dBm : WIFI_POWER_19_5dBm);
+        wifi_connect();
+    }
+
     if (wifi != last_wifi) {
         last_wifi = wifi;
         if (wifi == WL_CONNECTED)
@@ -464,11 +606,24 @@ void loop()
         send_text(vita_ip, vita_port, text);
     }
 
-    if (now - last_log_ms >= 10000) {
+    /* status line for the installer's "board log" (UART port, 115200 bauds) */
+    if (now - last_log_ms >= 3000) {
         last_log_ms = now;
-        Serial.printf("packets ok %u rejected %u, reports %u, outputs %u, usb %d\n",
-                      (unsigned) packets_ok, (unsigned) packets_rejected, (unsigned) reports_sent,
-                      (unsigned) outputs_received, HID.ready() ? 1 : 0);
+        static const char *const names[] = { "attente", "réseau introuvable", "recherche terminée", "connecté",
+                                             "mot de passe refusé ou connexion échouée", "connexion perdue",
+                                             "déconnecté" };
+        const char *w = wifi == WL_NO_SHIELD ? "pas de Wi-Fi" : (int) wifi >= 0 && (int) wifi <= 6 ? names[wifi] : "?";
+        if (wifi != WL_CONNECTED) {
+            int kind = wifi_fail_kind();
+            if (kind == WIFI_FAIL_NOT_FOUND) w = "réseau introuvable (nom, 5 GHz seulement, ou trop loin)";
+            else if (kind == WIFI_FAIL_PASSWORD) w = "mot de passe refusé";
+        }
+        Serial.printf("AVPAD-STATUS wifi=\"%s\" (%s) ssid=\"%s\" ip=%s rssi=%d usb=%d vita=%d paired=%d "
+                      "packets=%u rejected=%u name=\"%s\"\n",
+                      w, cfg_from_installer ? "installer" : "config.h", cfg_ssid,
+                      wifi == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "-",
+                      wifi == WL_CONNECTED ? (int) WiFi.RSSI() : 0, HID.ready() ? 1 : 0, alive ? 1 : 0,
+                      paired ? 1 : 0, (unsigned) packets_ok, (unsigned) packets_rejected, cfg_name);
     }
 
     /* hold BOOT 3 s: forget the paired Vita */
@@ -484,11 +639,19 @@ void loop()
         reset_pressed_ms = 0;
     }
 
-    /* red: no Wi-Fi, blue: waiting for the Vita, green: playing, purple: no USB */
-    if (wifi != WL_CONNECTED) led(16, 0, 0);
-    else if (!HID.ready()) led(12, 0, 12);
-    else if (alive) led(0, 16, 0);
-    else led(0, 0, 16);
+    /* red: no Wi-Fi (slow blink: network not found, fast blink: password
+     * refused), blue: waiting for the Vita, green: playing, purple: no USB */
+    if (wifi != WL_CONNECTED) {
+        int kind = wifi_fail_kind();
+        bool on = kind == WIFI_FAIL_NOT_FOUND ? (now / 500) % 2 == 0
+                : kind == WIFI_FAIL_PASSWORD  ? (now / 125) % 2 == 0
+                : true;
+        if (on) led(48, 0, 0);
+        else led(0, 0, 0);
+    }
+    else if (!HID.ready()) led(36, 0, 36);
+    else if (alive) led(0, 48, 0);
+    else led(0, 0, 48);
 
     delay(1);
 }

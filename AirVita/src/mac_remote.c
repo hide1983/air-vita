@@ -26,9 +26,24 @@
 #define REPLY_TIMEOUT_MS     5000
 #define APPROVAL_TIMEOUT_MS  75000   /* the Mac shows a dialog the first time */
 #define DISCOVERY_TIMEOUT_MS 1500
+#define ICON_TIMEOUT_MS      8000    /* the Mac makes the PNG the first time */
+#define ICON_SLOTS           48
+#define ICON_MAX_BYTES       (128 * 1024)
+
+enum { ICON_EMPTY = 0, ICON_PNG, ICON_TEX, ICON_NONE };
+
+typedef struct {
+    char name[64];
+    int state;
+    unsigned char *png;      /* ICON_PNG: received, not decoded yet */
+    int png_len;
+    vita2d_texture *tex;     /* ICON_TEX */
+} icon_t;
+
+static icon_t icons[ICON_SLOTS];
 
 enum { REQ_NONE = 0, REQ_LIST, REQ_OPEN, REQ_QUIT, REQ_SHOW, REQ_DISCOVER, REQ_MIRROR,
-       REQ_RUNNING, REQ_SHOWPID, REQ_QUITPID };
+       REQ_RUNNING, REQ_SHOWPID, REQ_QUITPID, REQ_SUNPIN, REQ_SCREENS, REQ_SCREEN };
 
 static SceKernelLwMutexWork lock;
 static SceUID thread_id = -1;
@@ -54,6 +69,12 @@ static char status[128] = "Appuyer sur ACTUALISER";
 static char mac_name[64];
 static char detected_name[64];
 static char detected_ip[32];
+
+static mac_screen_t screens[MAC_REMOTE_MAX_SCREENS];
+static int screen_count = -1;
+static char screen_choice[16] = "auto";
+static unsigned int screen_shown;
+static int screen_vita_on;
 
 static void lock_acquire(void) { sceKernelLockLwMutex(&lock, 1, NULL); }
 static void lock_release(void) { sceKernelUnlockLwMutex(&lock, 1); }
@@ -193,6 +214,131 @@ static int read_line(conn_t *c, char *out, int out_len, int timeout_ms)
             return -1;
         }
     }
+}
+
+/* exactly len bytes (binary payload after a header line); 0 = ok */
+static int read_bytes(conn_t *c, unsigned char *out, int len, int timeout_ms)
+{
+    int got = c->len < len ? c->len : len;
+    memcpy(out, c->buf, got);
+    memmove(c->buf, c->buf + got, c->len - got);
+    c->len -= got;
+    while (got < len) {
+        if (wait_fd(c->fd, 0, timeout_ms) <= 0) return -1;
+        int r = recv(c->fd, out + got, len - got, 0);
+        if (r > 0) got += r;
+        else if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        else return -1;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* icons                                                              */
+/* ------------------------------------------------------------------ */
+
+/* lock held */
+static icon_t *icon_find(const char *name)
+{
+    for (int i = 0; i < ICON_SLOTS; i++)
+        if (icons[i].state != ICON_EMPTY && !strcmp(icons[i].name, name)) return &icons[i];
+    return NULL;
+}
+
+/* lock held */
+static icon_t *icon_free_slot(void)
+{
+    for (int i = 0; i < ICON_SLOTS; i++)
+        if (icons[i].state == ICON_EMPTY) return &icons[i];
+    return NULL;
+}
+
+/* ask the agent for the icons of the list that are not known yet;
+ * stops as soon as the user asks for something else */
+static int fetch_icons(conn_t *c, const mac_app_t *list, int count, int open_list)
+{
+    char line[256];
+    int fetched = 0;
+    for (int i = 0; i < count && running; i++) {
+        lock_acquire();
+        int skip = req_type != REQ_NONE || icon_find(list[i].name) || !icon_free_slot();
+        lock_release();
+        if (skip) {
+            if (req_type != REQ_NONE) break;
+            continue;
+        }
+        if (open_list) snprintf(line, sizeof(line), "ICONPID %d", list[i].pid);
+        else snprintf(line, sizeof(line), "ICON %.63s", list[i].name);
+        if (send_line(c, line) < 0) return -1;
+        if (read_line(c, line, sizeof(line), ICON_TIMEOUT_MS) <= 0) return -1;
+
+        unsigned char *png = NULL;
+        int len = 0;
+        if (sscanf(line, "PNG %d", &len) == 1) {
+            if (len <= 8 || len > ICON_MAX_BYTES) return -1;   /* cannot resync the stream */
+            /* zero padding: the PNG decoder reads from memory without a length */
+            png = calloc(1, len + 4096);
+            if (!png) return -1;
+            if (read_bytes(c, png, len, ICON_TIMEOUT_MS) < 0) {
+                free(png);
+                return -1;
+            }
+            if (memcmp(png, "\x89PNG\r\n\x1a\n", 8)) {
+                free(png);
+                png = NULL;
+            }
+        }
+        lock_acquire();
+        icon_t *slot = icon_find(list[i].name) ? NULL : icon_free_slot();
+        if (slot) {
+            snprintf(slot->name, sizeof(slot->name), "%.63s", list[i].name);
+            slot->png = png;
+            slot->png_len = png ? len : 0;
+            slot->tex = NULL;
+            slot->state = png ? ICON_PNG : ICON_NONE;   /* "ERR ...": the Mac has no icon */
+            png = NULL;
+            fetched++;
+        }
+        lock_release();
+        free(png);
+    }
+    return fetched;
+}
+
+vita2d_texture *mac_remote_get_icon(const char *name)
+{
+    if (!running || !name || !name[0]) return NULL;
+    vita2d_texture *tex = NULL;
+    lock_acquire();
+    icon_t *ic = icon_find(name);
+    if (ic && ic->state == ICON_PNG) {
+        ic->tex = vita2d_load_PNG_buffer(ic->png);
+        free(ic->png);
+        ic->png = NULL;
+        ic->png_len = 0;
+        if (ic->tex) {
+            vita2d_texture_set_filters(ic->tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            ic->state = ICON_TEX;
+        } else {
+            ic->state = ICON_NONE;
+            LOG("mac: bad icon PNG for \"%s\"", name);
+        }
+    }
+    if (ic && ic->state == ICON_TEX) tex = ic->tex;
+    lock_release();
+    return tex;
+}
+
+void mac_remote_free_icons(void)
+{
+    if (!running) return;
+    lock_acquire();
+    for (int i = 0; i < ICON_SLOTS; i++) {
+        if (icons[i].tex) vita2d_free_texture(icons[i].tex);
+        free(icons[i].png);
+        memset(&icons[i], 0, sizeof(icons[i]));
+    }
+    lock_release();
 }
 
 /* UDP broadcast "AIRVITA? 1" -> "AIRVITA! 1 <port> <name>" */
@@ -337,8 +483,76 @@ static void do_request(int type, const char *name, int pid)
         goto out;
     }
     lock_acquire();
-    snprintf(mac_name, sizeof(mac_name), "%s", line[2] == ' ' ? line + 3 : ip);
+    snprintf(mac_name, sizeof(mac_name), "%.63s", line[2] == ' ' ? line + 3 : ip);
     lock_release();
+
+    if (type == REQ_SUNPIN) {
+        /* the built-in Moonlight client is pairing: let the agent type the PIN into Sunshine */
+        snprintf(line, sizeof(line), "SUNPIN %s", name);
+        if (send_line(&c, line) < 0) goto io_error;
+        if (read_line(&c, line, sizeof(line), 60000) <= 0) goto io_error;
+        LOG("mac: SUNPIN -> %s", line);
+        set_status("Sunshine : %.100s", !strncmp(line, "OK", 2) && line[2] == ' ' ? line + 3 : line);
+        send_line(&c, "BYE");
+        goto out;
+    }
+
+    if (type == REQ_SCREEN) {
+        set_status("Changement d'écran sur %s...", mac_name);
+        snprintf(line, sizeof(line), "SCREEN %s", name);
+        if (send_line(&c, line) < 0) goto io_error;
+        if (read_line(&c, line, sizeof(line), 30000) <= 0) goto io_error;
+        LOG("mac: SCREEN %s -> %s", name, line);
+        if (!strncmp(line, "OK", 2)) set_status("Mac : %.100s", line[2] == ' ' ? line + 3 : "ok");
+        else set_status("Mac : %.100s", line);
+        type = REQ_SCREENS;   /* then refresh the list */
+    }
+
+    if (type == REQ_SCREENS) {
+        if (send_line(&c, "SCREENS") < 0) goto io_error;
+        mac_screen_t list[MAC_REMOTE_MAX_SCREENS];
+        int count = 0, vita_on = 0;
+        unsigned int shown = 0;
+        char choice[16] = "auto";
+        for (;;) {
+            if (read_line(&c, line, sizeof(line), REPLY_TIMEOUT_MS * 2) <= 0) goto io_error;
+            if (!strcmp(line, "END")) break;
+            if (!strncmp(line, "ERR", 3)) {   /* older agent: no SCREENS command */
+                set_status("Mac : %.100s (mettre à jour l'agent avec l'assistant)", line);
+                send_line(&c, "BYE");
+                goto out;
+            }
+            unsigned int id = 0, mirror = 0;
+            int main_screen = 0, w = 0, h = 0, off = 0;
+            if (sscanf(line, "SCREEN %u %d %d %d %n", &id, &main_screen, &w, &h, &off) >= 4 && off > 0) {
+                if (count >= MAC_REMOTE_MAX_SCREENS) continue;
+                list[count].id = id;
+                list[count].main = main_screen;
+                list[count].w = w;
+                list[count].h = h;
+                snprintf(list[count].name, sizeof(list[count].name), "%s", line + off);
+                count++;
+            } else if (sscanf(line, "VITA %u %u", &id, &mirror) == 2) {
+                vita_on = id != 0;
+                shown = mirror;
+            } else if (!strncmp(line, "CUR ", 4)) {
+                snprintf(choice, sizeof(choice), "%.15s", line + 4);
+            }
+        }
+        lock_acquire();
+        memcpy(screens, list, sizeof(list[0]) * count);
+        screen_count = count;
+        snprintf(screen_choice, sizeof(screen_choice), "%s", choice);
+        screen_shown = shown;
+        screen_vita_on = vita_on;
+        lock_release();
+        /* after SCREEN <choice> (name set), keep the answer of the Mac on screen */
+        if (!name[0])
+            set_status("%d écran(s) sur %s%s", count, mac_name,
+                       vita_on ? "" : "  ·  sans recopie : le choix servira au prochain lancement");
+        send_line(&c, "BYE");
+        goto out;
+    }
 
     if (type == REQ_MIRROR) {
         int on = name[0] == '1';
@@ -370,8 +584,8 @@ static void do_request(int type, const char *name, int pid)
         set_status("%s : placement sur l'écran de la Vita...", name);
         snprintf(line, sizeof(line), "SHOW %s", name);
         if (send_line(&c, line) < 0) goto io_error;
-        /* the Mac waits up to 15 s for the window to appear */
-        if (read_line(&c, line, sizeof(line), 30000) <= 0) goto io_error;
+        /* the Mac waits up to 15 s for the app, then 45 s for its window (games) */
+        if (read_line(&c, line, sizeof(line), 75000) <= 0) goto io_error;
         if (!strncmp(line, "OK", 2)) set_status("%s : %.90s", name, line[2] == ' ' ? line + 3 : "affichée");
         else set_status("%s : %.90s", name, line);
     }
@@ -381,7 +595,7 @@ static void do_request(int type, const char *name, int pid)
         set_status("%s : %s...", name, show ? "placement sur l'écran de la Vita" : "fermeture");
         snprintf(line, sizeof(line), "%s %d", show ? "SHOWPID" : "QUITPID", pid);
         if (send_line(&c, line) < 0) goto io_error;
-        if (read_line(&c, line, sizeof(line), 30000) <= 0) goto io_error;
+        if (read_line(&c, line, sizeof(line), 75000) <= 0) goto io_error;
         if (!strncmp(line, "OK", 2)) set_status("%s : %.90s", name, line[2] == ' ' ? line + 3 : "ok");
         else set_status("%s : %.90s", name, line);
     }
@@ -420,6 +634,11 @@ static void do_request(int type, const char *name, int pid)
         else set_status("Aucune application : éditer apps.txt sur le Mac");
     } else if (type == REQ_RUNNING) {
         set_status("%d application(s) ouverte(s) sur %s", count, mac_name);
+    }
+    /* icons last: the list is already on screen */
+    if (fetch_icons(&c, list, count, open_list) < 0) {
+        LOG("mac: icons interrupted (%s)", ip);
+        goto out;   /* the stream may be out of sync: just close it */
     }
     send_line(&c, "BYE");
     goto out;
@@ -524,6 +743,22 @@ static void request_pid(int type, const char *name, int pid)
 
 static void request(int type, const char *name) { request_pid(type, name, 0); }
 
+int mac_remote_request_sunshine_pin(const char *pin, const char *client_name)
+{
+    if (!running || !pin || strlen(pin) != 4) return -1;
+    lock_acquire();
+    int free_slot = req_type == REQ_NONE;
+    lock_release();
+    if (!free_slot) return -1;
+    char arg[64];
+    snprintf(arg, sizeof(arg), "%s %.40s", pin, client_name ? client_name : "PS Vita");
+    request(REQ_SUNPIN, arg);
+    lock_acquire();
+    int queued = req_type == REQ_SUNPIN;
+    lock_release();
+    return queued ? 0 : -1;
+}
+
 void mac_remote_request_list(void) { request(REQ_LIST, NULL); }
 void mac_remote_request_open(const char *name) { request(REQ_OPEN, name); }
 void mac_remote_request_quit(const char *name) { request(REQ_QUIT, name); }
@@ -534,6 +769,46 @@ void mac_remote_request_running(void) { request(REQ_RUNNING, NULL); }
 void mac_remote_request_show_pid(int pid, const char *name) { if (pid > 1) request_pid(REQ_SHOWPID, name, pid); }
 void mac_remote_request_quit_pid(int pid, const char *name) { if (pid > 1) request_pid(REQ_QUITPID, name, pid); }
 void mac_remote_request_mirror(int on) { request(REQ_MIRROR, on ? "1" : "0"); }
+void mac_remote_request_screens(void) { request(REQ_SCREENS, NULL); }
+
+void mac_remote_request_screen(const char *choice)
+{
+    if (!choice || !choice[0] || strlen(choice) > 15) return;
+    request(REQ_SCREEN, choice);
+}
+
+int mac_remote_get_screens(mac_screen_t *out, int max, char *choice, int choice_len,
+                           unsigned int *shown, int *vita_on)
+{
+    lock_acquire();
+    int n = screen_count < max ? screen_count : max;
+    if (out && n > 0) memcpy(out, screens, sizeof(screens[0]) * n);
+    if (choice && choice_len > 0) snprintf(choice, choice_len, "%s", screen_choice);
+    if (shown) *shown = screen_shown;
+    if (vita_on) *vita_on = screen_vita_on;
+    lock_release();
+    return n;
+}
+
+void mac_remote_get_screen_label(char *out, int out_len)
+{
+    lock_acquire();
+    if (screen_count < 0) {
+        snprintf(out, out_len, "Toucher pour choisir");
+    } else if (!strcmp(screen_choice, "auto")) {
+        snprintf(out, out_len, "Réglage du Mac");
+    } else if (!strcmp(screen_choice, "ext")) {
+        snprintf(out, out_len, "Écran séparé");
+    } else if (!strcmp(screen_choice, "main")) {
+        snprintf(out, out_len, "Écran principal");
+    } else {
+        unsigned int id = (unsigned int) strtoul(screen_choice, NULL, 10);
+        snprintf(out, out_len, "Écran %u", id);
+        for (int i = 0; i < screen_count; i++)
+            if (screens[i].id == id) snprintf(out, out_len, "%s", screens[i].name);
+    }
+    lock_release();
+}
 
 int mac_remote_get_detected(char *name, int name_len, char *ip, int ip_len)
 {

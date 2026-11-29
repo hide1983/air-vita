@@ -2,6 +2,7 @@
 #define AIRVITA_WINDOW_H
 
 #include <sys/types.h>
+#include <stdint.h>
 
 /* airvita-agent.c: pids whose executable is inside the application */
 int airvita_find_app_pids(const char *target, int is_path, pid_t *out, int max);
@@ -30,5 +31,25 @@ int airvita_running_main(void);
 /* quit (politely) or show on the Vita screen one running application */
 int airvita_quit_pid_main(pid_t pid);
 int airvita_show_pid_main(pid_t pid, const char *screen_hint);
+
+/*
+ * "airvita-agent --icon <target> <is_path> <pid> <size> <out.png>":
+ * writes the icon of the application (pid > 0: that running application,
+ * otherwise target) as a size x size PNG file. Prints "OK <bytes>" or "ERR <reason>".
+ */
+int airvita_icon_main(const char *target, int is_path, pid_t pid, int size, const char *out_path);
+
+/*
+ * airvita-screens.m: which Mac screen the Vita shows.
+ * "airvita-agent --screens <vita name>": SCREEN / VITA lines, then "OK <n>".
+ * "airvita-agent --screen <vita name> <main|ext|id> <wait s>": the Vita mirrors
+ * that screen (main: the main screen) or becomes a separate display (ext).
+ * Exit status 4 when the Vita display is not there.
+ */
+int airvita_screens_main(const char *hint);
+int airvita_screen_main(const char *hint, const char *choice, int wait_s);
+/* display id (CGDirectDisplayID) of the Vita, 0 if absent; *mirror_of: the
+ * screen in its mirror set, 0 when it is a separate display */
+uint32_t airvita_vita_display(const char *hint, uint32_t *mirror_of);
 
 #endif

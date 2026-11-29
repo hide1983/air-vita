@@ -14,8 +14,15 @@
 int audio_init(int buffer_ms);
 void audio_fini(void);
 
-/* UxPlay raop_rtp thread: one compressed frame */
+/* ct value for the built-in Moonlight client: Opus stereo, 48 kHz */
+#define AUDIO_CT_OPUS 100
+
+/* UxPlay raop_rtp thread (or Moonlight's audio thread): one compressed frame.
+ * The output switches to 48 kHz for Opus and back to 44.1 kHz for AirPlay. */
 void audio_submit(const unsigned char *data, int len, unsigned char ct);
+
+/* 1 once audio_init() succeeded */
+int audio_ready(void);
 
 /* drop everything buffered (pause, seek, end of session) */
 void audio_flush(void);

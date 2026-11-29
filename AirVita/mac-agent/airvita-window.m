@@ -20,7 +20,8 @@
 #include "airvita-window.h"
 
 #define AX_FULLSCREEN CFSTR("AXFullScreen")
-#define WAIT_WINDOW_STEPS 60          /* x 250 ms = 15 s for the app to show a window */
+#define WAIT_WINDOW_STEPS 60          /* x 250 ms = 15 s for the app to start */
+#define WAIT_WINDOW_STEPS_RUNNING 180 /* x 250 ms = 45 s once it runs (games load slowly) */
 
 static AXUIElementRef copy_window(pid_t pid)
 {
@@ -49,6 +50,36 @@ static AXUIElementRef copy_window(pid_t pid)
     }
     CFRelease(app);
     return win;
+}
+
+/* window of one of the pids as seen by the window server (games often have
+ * no Accessibility window); 1 = found, *covers = it fills a whole display */
+static int cg_window(const pid_t *pids, int n, int *covers)
+{
+    *covers = 0;
+    CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+                                                 kCGNullWindowID);
+    if (!list) return 0;
+    int found = 0;
+    for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
+        NSDictionary *w = (__bridge NSDictionary *) CFArrayGetValueAtIndex(list, i);
+        pid_t owner = [w[(__bridge NSString *) kCGWindowOwnerPID] intValue];
+        int match = 0;
+        for (int k = 0; k < n; k++) if (pids[k] == owner) match = 1;
+        if (!match) continue;
+        CGRect r;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef) w[(__bridge NSString *) kCGWindowBounds], &r))
+            continue;
+        if (r.size.width < 200 || r.size.height < 150) continue;
+        found = 1;
+        for (NSScreen *s in [NSScreen screens]) {
+            CGDirectDisplayID d = [s.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+            CGRect b = CGDisplayBounds(d);
+            if (CGRectContainsRect(r, b)) *covers = 1;
+        }
+    }
+    CFRelease(list);
+    return found;
 }
 
 static int get_bool(AXUIElementRef el, CFStringRef attr)
@@ -135,9 +166,9 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
         AXUIElementRef win = NULL;
         pid_t pid = 0;
         int seen_process = 0;
-        for (int step = 0; step < WAIT_WINDOW_STEPS && !win; step++) {
-            pid_t pids[16];
-            int n;
+        pid_t pids[16];
+        int n = 0;
+        for (int step = 0; step < (seen_process ? WAIT_WINDOW_STEPS_RUNNING : WAIT_WINDOW_STEPS) && !win; step++) {
             if (fixed_pid > 0) {
                 pids[0] = fixed_pid;
                 n = kill(fixed_pid, 0) == 0 ? 1 : 0;
@@ -152,7 +183,17 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
             if (!win) usleep(250 * 1000);
         }
         if (!win) {
-            printf("ERR %s\n", seen_process ? "aucune fenêtre (jeu en plein écran exclusif ?)" : "application non ouverte");
+            int covers = 0;
+            if (seen_process && n > 0 && cg_window(pids, n, &covers)) {
+                if (covers) {
+                    /* exclusive full screen on the main display: the mirroring already shows it */
+                    printf("OK le jeu occupe déjà tout l'écran (visible sur la Vita avec la recopie)\n");
+                    return 0;
+                }
+                printf("ERR fenêtre non déplaçable : choisir « plein écran » dans les options du jeu\n");
+                return 3;
+            }
+            printf("ERR %s\n", seen_process ? "aucune fenêtre après 45 s (le jeu se lance encore ?)" : "application non ouverte");
             return 3;
         }
 
@@ -169,9 +210,12 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
         NSString *screen_name = nil;
         NSString *hint = [NSString stringWithUTF8String:screen_hint ? screen_hint : ""];
         int separate = find_screen(hint, &target_bounds, &screen_name);
+        CGDirectDisplayID mirrored = 0;
         if (!separate) {
-            /* mirroring: the Vita shows the main screen */
-            target_bounds = CGDisplayBounds(CGMainDisplayID());
+            /* mirroring: the Vita shows the screen it copies (the main one by default) */
+            uint32_t m = 0;
+            if (airvita_vita_display(screen_hint, &m) && m) mirrored = m;
+            target_bounds = CGDisplayBounds(mirrored ? mirrored : CGMainDisplayID());
         }
 
         CGRect cur = CGRectZero;
@@ -209,7 +253,9 @@ static int show_core(const char *target, int is_path, pid_t fixed_pid, const cha
         }
         CFRelease(win);
 
-        const char *where = separate ? screen_name.UTF8String : "l'écran principal (recopié)";
+        const char *where = separate ? screen_name.UTF8String
+                          : (mirrored && mirrored != CGMainDisplayID()) ? "l'écran recopié sur la Vita"
+                          : "l'écran principal (recopié)";
         printf("OK %s sur %s\n", full ? "plein écran" : "agrandie", where);
         return 0;
     }
@@ -297,6 +343,79 @@ int airvita_quit_pid_main(pid_t pid)
             }
         }
         printf("OK fermeture demandée (%s demande peut-être d'enregistrer, voir le Mac)\n", name.UTF8String);
+        return 0;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* application icons for the Vita                                     */
+/* ------------------------------------------------------------------ */
+
+/* "Safari" -> /Applications/Safari.app (same places "open -a" looks first) */
+static NSString *app_path_for_name(NSString *name)
+{
+    NSString *file = [name hasSuffix:@".app"] ? name : [name stringByAppendingString:@".app"];
+    NSArray *dirs = @[ @"/Applications", @"/System/Applications", @"/Applications/Utilities",
+                       @"/System/Applications/Utilities",
+                       [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"] ];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *d in dirs) {
+        NSString *p = [d stringByAppendingPathComponent:file];
+        if ([fm fileExistsAtPath:p]) return p;
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    return [[NSWorkspace sharedWorkspace] fullPathForApplication:name];
+#pragma clang diagnostic pop
+}
+
+int airvita_icon_main(const char *target, int is_path, pid_t pid, int size, const char *out_path)
+{
+    @autoreleasepool {
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        if (size < 16 || size > 256) size = 48;
+        NSWorkspace *ws = [NSWorkspace sharedWorkspace];
+        NSImage *icon = nil;
+        if (pid > 0) {
+            NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+            if (a.bundleURL) icon = [ws iconForFile:a.bundleURL.path];
+            if (!icon) icon = a.icon;
+        } else if (target && target[0]) {
+            NSString *t = [NSString stringWithUTF8String:target];
+            NSString *path = is_path ? t : app_path_for_name(t);
+            if (path && [[NSFileManager defaultManager] fileExistsAtPath:path]) icon = [ws iconForFile:path];
+        }
+        if (!icon) {
+            printf("ERR icône introuvable\n");
+            return 3;
+        }
+
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+            initWithBitmapDataPlanes:NULL pixelsWide:size pixelsHigh:size bitsPerSample:8
+                     samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                         bytesPerRow:0 bitsPerPixel:0];
+        if (!rep) {
+            printf("ERR mémoire\n");
+            return 4;
+        }
+        rep.size = NSMakeSize(size, size);
+        NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:ctx];
+        ctx.imageInterpolation = NSImageInterpolationHigh;
+        [[NSColor clearColor] set];
+        NSRectFill(NSMakeRect(0, 0, size, size));
+        [icon drawInRect:NSMakeRect(0, 0, size, size) fromRect:NSZeroRect
+               operation:NSCompositingOperationSourceOver fraction:1.0];
+        [ctx flushGraphics];
+        [NSGraphicsContext restoreGraphicsState];
+
+        NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        if (!png.length || ![png writeToFile:[NSString stringWithUTF8String:out_path] atomically:YES]) {
+            printf("ERR écriture de l'icône impossible\n");
+            return 5;
+        }
+        printf("OK %lu\n", (unsigned long) png.length);
         return 0;
     }
 }

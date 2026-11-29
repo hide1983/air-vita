@@ -6,7 +6,9 @@ Un assistant qui fait **tout** à la place de l'utilisateur :
 - envoie et **installe AirVita** sur la Vita (sans toucher à VitaShell, grâce à sa commande FTP « PROM ») ;
 - copie le **plugin manette** et l'ajoute à la configuration de taiHEN (avec une copie de sauvegarde `config_avant_airvita.txt`) ;
 - envoie les **réglages** d'AirVita (nom de l'écran, son, manette Bluetooth ou Wi-Fi, recopie automatique) ;
-- installe et démarre l'**agent du Mac**, et ouvre le bon panneau de Réglages Système pour l'autoriser.
+- installe et démarre l'**agent du Mac**, et ouvre le bon panneau de Réglages Système pour l'autoriser ;
+- programme l'**adaptateur manette Wi-Fi** (ESP32-S3) branché en USB : programme + Wi-Fi, ou seulement le Wi-Fi ;
+- prépare le **jeu à distance** (Sunshine, Moonlight, ports de la box).
 
 L'utilisateur n'a besoin ni de VitaSDK, ni du Terminal, ni d'un client FTP : tout est compris dans l'application.
 
@@ -19,17 +21,17 @@ cd ~/airplayvita/AirVita/installer
 bash make_release.sh
 ```
 
-Le script compile le plugin, AirVita, l'agent (Intel + Apple Silicon) et l'assistant, puis produit :
+Le script compile le plugin, AirVita, le plugin pour Moonlight, le programme de l'adaptateur ESP32-S3 (avec `arduino-cli`, téléchargé dans `installer/.tools` s'il n'est pas installé, puis le support ESP32 d'Arduino : environ 1 Go et quelques minutes la première fois), l'agent (Intel + Apple Silicon) et l'assistant, puis produit :
 
 - `dist/Installer AirVita.app`
 - `dist/Installer-AirVita-<version>.zip` ← le fichier à partager
 
-Options : `DS4=OFF bash make_release.sh` pour un plugin « Pro Controller » au lieu de « manette PS4 », `KERNEL_INPUT=OFF` pour désactiver la manette hors d'AirVita.
+Options : `DS4=OFF bash make_release.sh` pour un plugin « Pro Controller » au lieu de « manette PS4 », `KERNEL_INPUT=OFF` pour désactiver la manette hors d'AirVita, `PAD_FIRMWARE=OFF` pour ne pas compiler le programme de l'adaptateur (l'étape « Manette Wi-Fi » l'indique alors).
 
 ## Utilisation (n'importe qui)
 
 1. Décompresser le .zip, glisser **Installer AirVita** dans Applications, l'ouvrir.
-2. Suivre les étapes : Vita (VitaShell, bouton SELECT, puis « Installer sur la Vita »), Mac (« Installer l'agent », puis l'autoriser), Réglages.
+2. Suivre les étapes : Vita (VitaShell, bouton SELECT, puis « Installer sur la Vita »), Mac (« Installer l'agent », puis l'autoriser), Réglages, Manette Wi-Fi (si tu as l'adaptateur), À distance.
 3. Redémarrer la Vita et lancer AirVita.
 
 ### Premier lancement : avertissement de macOS

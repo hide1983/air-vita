@@ -13,7 +13,7 @@ if ! /usr/bin/xcrun --find clang >/dev/null 2>&1; then
 fi
 
 mkdir -p "$DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-/usr/bin/xcrun clang -O2 -Wall -fobjc-arc -o "$DIR/airvita-agent" airvita-agent.c airvita-window.m airvita-mirror.m \
+/usr/bin/xcrun clang -O2 -Wall -fobjc-arc -o "$DIR/airvita-agent" airvita-agent.c airvita-window.m airvita-mirror.m airvita-screens.m \
     -framework AppKit -framework ApplicationServices
 echo "Compilé : $DIR/airvita-agent"
 
