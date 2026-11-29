@@ -16,6 +16,8 @@ An installer that does **everything** for the user:
 
 The user needs neither VitaSDK, nor the Terminal, nor an FTP client: everything is inside the application.
 
+Requirements: macOS 13 Ventura or later, and a modded PS Vita with VitaShell (details on [the AirVita page](../README.en.md#minimum-requirements)).
+
 **Language**: **Français | English** picker at the bottom of the left column, usable at any time. The first time, the installer takes the macOS language. The choice is also sent to the Vita (`lang=` in `config.txt`, with the settings) and to the Mac agent (`lang.txt`, for its windows). On the Vita, the **FR | EN** button of the menu changes AirVita's language at any time.
 
 ## Making the application (you, once per version)

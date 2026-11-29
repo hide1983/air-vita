@@ -13,7 +13,19 @@ PS Vita homebrew that turns the console into an **AirPlay display for the Mac** 
 - **AirVita Installer**: Mac application that installs everything without technical knowledge, including programming the ESP32-S3 adapter.
 - **French and English**: AirVita (FR | EN button of the menu), the agent and the installer (picker at the bottom left) switch language at any time.
 
-Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell).
+Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) and a recent macOS.
+
+## Minimum requirements
+
+| For | You need |
+|---|---|
+| **PS Vita** | a PS Vita (1000 or 2000 model) on firmware **3.60 to 3.74** with **HENkaku / Ensō or h-encore**, **taiHEN** and **VitaShell** (its FTP server is used for the installation) |
+| **Bluetooth controller** | firmware **3.60** only (the kernel plugin does not start on other versions); otherwise, the Wi-Fi adapter |
+| **Mac** | **macOS 13 Ventura** or later, Apple Silicon or Intel, on the **same network** as the Vita |
+| **Mac agent** | the **Accessibility** permission (System Settings > Privacy & Security), given once |
+| **Wi-Fi adapter** (optional) | an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…) and a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off) |
+| **Remote play** (optional) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
+| **Building it yourself** | [VitaSDK](https://vitasdk.org), Apple developer tools, cmake, about 2 GB free (ESP32 firmware included): `make_release.sh` installs what is missing |
 
 ## Repository content
 

@@ -16,6 +16,8 @@ Un assistant qui fait **tout** à la place de l'utilisateur :
 
 L'utilisateur n'a besoin ni de VitaSDK, ni du Terminal, ni d'un client FTP : tout est compris dans l'application.
 
+Prérequis : macOS 13 Ventura ou plus récent, et une PS Vita modifiée avec VitaShell (détails dans [la page d'AirVita](../README.md#prérequis-minimums)).
+
 **Langue** : sélecteur **Français | English** en bas de la colonne de gauche, utilisable à tout moment. La première fois, l'assistant prend la langue de macOS. Le choix est aussi envoyé à la Vita (`lang=` dans `config.txt`, avec les réglages) et à l'agent du Mac (`lang.txt`, pour ses fenêtres). Sur la Vita, le bouton **FR | EN** du menu change la langue d'AirVita à tout moment.
 
 ## Fabriquer l'application (toi, une fois par version)

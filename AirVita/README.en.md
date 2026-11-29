@@ -13,6 +13,18 @@ PS Vita homebrew (firmware 3.60, HENkaku / Enso, taiHEN) that:
 
 The AirPlay part is a port of the UxPlay library (`uxplay_lib/`, with fixes for the Vita). H.264 video is decoded by the console's hardware decoder.
 
+## Minimum requirements
+
+| For | You need |
+|---|---|
+| **PS Vita** | a PS Vita (1000 or 2000 model) on firmware **3.60 to 3.74** with **HENkaku / Ensō or h-encore**, **taiHEN** and **VitaShell** (its FTP server is used for the installation) |
+| **Bluetooth controller** | firmware **3.60** only (the kernel plugin does not start on other versions); otherwise, the Wi-Fi adapter |
+| **Mac** | **macOS 13 Ventura** or later, Apple Silicon or Intel, on the **same network** as the Vita |
+| **Mac agent** | the **Accessibility** permission (System Settings > Privacy & Security), given once |
+| **Wi-Fi adapter** (optional) | an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…) and a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off) |
+| **Remote play** (optional) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
+| **Building it yourself** | [VitaSDK](https://vitasdk.org), Apple developer tools, cmake, about 2 GB free (ESP32 firmware included): `make_release.sh` installs what is missing |
+
 ## Language
 
 AirVita, the Mac agent and the installer are available in **French** and **English**, and the language can be changed at any time:
