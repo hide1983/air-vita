@@ -89,7 +89,8 @@ jobs:
           # notes: the "Verify the files" block of this run, replacing an older one
           gh release view "$TAG" --json body -q .body -R "$GITHUB_REPOSITORY" > body.md
           awk '/^---$/ && !skip { hold = $0; next } hold != "" { if ($0 ~ /^\*\*Verify the files\*\*/) { skip = 1; fences = 0; hold = ""; next } print hold; hold = "" } skip { if ($0 ~ /^```/ && ++fences == 2) skip = 0; next } { print } END { if (hold != "") print hold }' body.md > notes.md
-          sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' notes.md
+          # trailing blank lines out (perl: macOS sed -i wants a suffix argument)
+          perl -0pi -e 's/\s+\z/\n/' notes.md
           printf '\n---\n**Verify the files**: built by GitHub Actions from commit `%s` ([run](%s/%s/actions/runs/%s)).\n\n```sh\ngh attestation verify <file> -R %s\nshasum -a 256 -c SHA256SUMS.txt\n```\n' \
             "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_REPOSITORY" >> notes.md
           gh release edit "$TAG" --notes-file notes.md -R "$GITHUB_REPOSITORY"
