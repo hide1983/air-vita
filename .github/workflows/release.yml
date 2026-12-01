@@ -39,6 +39,13 @@ jobs:
           cp AirVita/build/airvita.vpk release/AirVita.vpk
           cp vita-ns-controller/build/vita_ns_controller.skprx release/
           cp AirVita/remote-pad/build/airvita_remote_pad.suprx release/
+          # unstripped ELFs of this exact build: needed to read a Vita crash
+          # dump (ux0:data/psp2core-*.psp2dmp, error C2-12828-1) with vita-parse-core
+          mkdir -p debug
+          cp AirVita/build/airvita debug/airvita.elf
+          cp vita-ns-controller/build/scebt_probe debug/vita_ns_controller.elf
+          cp AirVita/remote-pad/build/airvita_remote_pad debug/airvita_remote_pad.elf
+          (cd debug && zip -q -X ../release/AirVita-debug-symbols.zip *.elf)
           cd release
           shasum -a 256 * > SHA256SUMS.txt
           cat SHA256SUMS.txt
