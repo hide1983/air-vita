@@ -13,7 +13,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "AirVita")
 set(VITA_TITLEID  "AIRV00001")   # must match AIRVITA_TITLE_ID in vita-ns-controller/trace.c
-set(VITA_VERSION  "01.01")
+set(VITA_VERSION  "01.02")
 
 # vita-ns-controller checkout (provides the kernel plugin and its user stub)
 set(VITA_NS_CONTROLLER_DIR "${CMAKE_SOURCE_DIR}/../vita-ns-controller" CACHE PATH

@@ -61,7 +61,7 @@ Pas de télémétrie, pas de compte, aucune donnée envoyée ailleurs. Fichiers 
 **Vérifier un téléchargement** — les fichiers des versions sont compilés par [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) à partir du code de la version, avec une attestation de provenance signée et `SHA256SUMS.txt` :
 
 ```sh
-gh attestation verify Installer-AirVita-01.01.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
+gh attestation verify Installer-AirVita-01.02.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
 shasum -a 256 -c SHA256SUMS.txt                                      # fichier intact ?
 ```
 
