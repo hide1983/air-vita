@@ -51,6 +51,15 @@
 #define RECONNECT_RETRY_DELAY_US 750000U
 #define PEER_SAVE_RETRY_US 2000000U
 #define INPUT_KEEPALIVE_US 1000000U
+/* A real DualShock 4 streams input reports without pause, and DS4 hosts take
+ * a silent Bluetooth controller for a lost one (SDL/Steam: about 500 ms).
+ * In DS4 mode the "keepalive" is therefore a steady ~66 Hz stream, the same
+ * pace as the raw reconnect path. */
+#ifdef VITA_NS_DS4
+#define PAD_IDLE_REPORT_US 15000U
+#else
+#define PAD_IDLE_REPORT_US INPUT_KEEPALIVE_US
+#endif
 #ifdef VITA_NS_DS4
 #define HID_BOOTSTRAP_REPORT_SIZE 80U
 #else
@@ -222,6 +231,13 @@ static volatile int switch_link_key_save_pending;
 static uint32_t switch_link_key_save_attempted;
 static unsigned int pending_link_key_consumed;
 static volatile int input_send_ready;
+#ifdef VITA_NS_DS4
+/* The host closed our HID channels while keeping the Bluetooth link (macOS
+ * does this): stop the report stream, then drop and re-page the link. */
+#define DS4_HID_CLOSED_RECONNECT_DELAY_US 1500000U
+static volatile int ds4_hid_closed;
+static volatile uint32_t ds4_hid_closed_at;
+#endif
 static volatile unsigned int hid_configured;
 static ProconState procon_state;
 
@@ -229,7 +245,7 @@ static size_t pad_make_input(const ProconState *state, uint8_t timer,
 	uint8_t *report)
 {
 #ifdef VITA_NS_DS4
-	return ds4_make_input(state, timer, report);
+	return ds4_make_input(state, timer, ksceKernelGetSystemTimeLow(), report);
 #else
 	return procon_make_input(state, timer, report);
 #endif
@@ -362,16 +378,23 @@ static const uint8_t procon_eir[240] = {
 /* Compact HID SDP record followed by a valid filler record. Together they
  * exactly replace the first five (audio) records in the 3.60 local SDP DB. */
 #ifdef VITA_NS_DS4
-/* DualShock 4 HID record (descriptor from ds4.c) + filler, same total size */
+/* DualShock 4 HID record (descriptor from ds4.c) + filler, same total size.
+ * ServiceName 0x0100 = "Wireless Controller" like a real DS4: macOS names the
+ * HID device after it (otherwise after the Vita, "PSVita"), and games that
+ * look the controller up by name need it.  BatteryPower (0x0209) and
+ * NormallyConnectable (0x020D), both optional, make room: a record holds at
+ * most 255 bytes. */
 static const uint8_t hid_sdp_records[SDP_AUDIO_SIZE] = {
-	0xed,0x08,0x00,0x00,0x0a,0x00,0x01,0x00,0x11,0x08,0x00,0x01,
+	0xfb,0x08,0x00,0x00,0x0a,0x00,0x01,0x00,0x11,0x08,0x00,0x01,
 	0x35,0x03,0x19,0x11,0x24,0x12,0x00,0x04,0x35,0x0d,0x35,0x06,
 	0x19,0x01,0x00,0x09,0x00,0x11,0x35,0x03,0x19,0x00,0x11,0x08,
 	0x00,0x05,0x35,0x03,0x19,0x10,0x02,0x0e,0x00,0x06,0x35,0x09,
 	0x09,0x65,0x6e,0x09,0x00,0x6a,0x09,0x01,0x00,0x0d,0x00,0x09,
 	0x35,0x08,0x35,0x06,0x19,0x11,0x24,0x09,0x01,0x01,0x14,0x00,
 	0x0d,0x35,0x0f,0x35,0x0d,0x35,0x06,0x19,0x01,0x00,0x09,0x00,
-	0x13,0x35,0x03,0x19,0x00,0x11,0x06,0x02,0x01,0x09,0x01,0x11,
+	0x13,0x35,0x03,0x19,0x00,0x11,0x18,0x01,0x00,0x25,0x13,0x57,
+	0x69,0x72,0x65,0x6c,0x65,0x73,0x73,0x20,0x43,0x6f,0x6e,0x74,
+	0x72,0x6f,0x6c,0x6c,0x65,0x72,0x06,0x02,0x01,0x09,0x01,0x11,
 	0x05,0x02,0x02,0x08,0x08,0x05,0x02,0x03,0x08,0x00,0x05,0x02,
 	0x04,0x28,0x01,0x05,0x02,0x05,0x28,0x01,0x52,0x02,0x06,0x35,
 	0x4d,0x35,0x4b,0x08,0x22,0x25,0x47,0x05,0x01,0x09,0x05,0xa1,
@@ -381,14 +404,12 @@ static const uint8_t hid_sdp_records[SDP_AUDIO_SIZE] = {
 	0x23,0x95,0x24,0xb1,0x02,0x85,0x05,0x09,0x24,0x95,0x28,0xb1,
 	0x02,0x85,0x12,0x09,0x25,0x95,0x0f,0xb1,0x02,0x85,0xa3,0x09,
 	0x26,0x95,0x30,0xb1,0x02,0xc0,0x0d,0x02,0x07,0x35,0x08,0x35,
-	0x06,0x09,0x04,0x09,0x09,0x01,0x00,0x05,0x02,0x09,0x28,0x01,
-	0x05,0x02,0x0a,0x28,0x01,0x06,0x02,0x0c,0x09,0x0c,0x80,0x05,
-	0x02,0x0d,0x28,0x00,0x05,0x02,0x0e,0x28,0x00,0x35,0x08,0x00,
-	0x00,0x0a,0x00,0x01,0x00,0x12,0x08,0x00,0x01,0x35,0x03,0x19,
-	0xff,0xff,0x24,0x01,0x00,0x25,0x1f,0x41,0x69,0x72,0x56,0x69,
-	0x74,0x61,0x20,0x44,0x53,0x34,0x20,0x53,0x44,0x50,0x20,0x70,
-	0x61,0x64,0x64,0x69,0x6e,0x67,0x20,0x72,0x65,0x63,0x6f,0x72,
-	0x64,0x2e,
+	0x06,0x09,0x04,0x09,0x09,0x01,0x00,0x05,0x02,0x0a,0x28,0x01,
+	0x06,0x02,0x0c,0x09,0x0c,0x80,0x05,0x02,0x0e,0x28,0x00,0x27,
+	0x08,0x00,0x00,0x0a,0x00,0x01,0x00,0x12,0x08,0x00,0x01,0x35,
+	0x03,0x19,0xff,0xff,0x16,0x01,0x00,0x25,0x11,0x41,0x69,0x72,
+	0x56,0x69,0x74,0x61,0x20,0x53,0x44,0x50,0x20,0x73,0x70,0x61,
+	0x72,0x65,
 };
 #else
 static const uint8_t hid_sdp_records[SDP_AUDIO_SIZE] = {
@@ -774,6 +795,10 @@ static int hci_event_hook(void *context, const uint8_t *data, int length)
 			int arm_input_reconnect = controller_app_active &&
 				!pairing_resume_requested && !pairing_reset_requested &&
 				!pairing_reset_state && !pairing_discoverable_active;
+#ifdef VITA_NS_DS4
+			int host_closed_hid = ds4_hid_closed;
+			ds4_hid_closed = 0;
+#endif
 			keepalive_active = 0;
 			switch_acl_handle = 0;
 			input_send_ready = 0;
@@ -805,6 +830,12 @@ static int hci_event_hook(void *context, const uint8_t *data, int length)
 				active_reconnect_attempts = 0;
 				reconnect_requested = 0;
 				reconnect_input_latched = 0;
+#ifdef VITA_NS_DS4
+				/* The link went down right after the host closed HID (SceBt
+				 * dropped it first): come back without waiting for a button. */
+				if (host_closed_hid)
+					reconnect_requested = 1;
+#endif
 				publish_active_reconnect(RAW_TRACE_INPUT_GATED, 0, 0, 0);
 			}
 		}
@@ -1116,6 +1147,9 @@ static int hid_channel_hook(void *connection, void *channel, int argument)
 				hid_control_channel = channel;
 			else
 				hid_interrupt_channel = channel;
+#ifdef VITA_NS_DS4
+			ds4_hid_closed = 0;
+#endif
 			keepalive_active = 1;
 			uint8_t probe[8] = { 0x48, (uint8_t)psm,
 				(uint8_t)(psm >> 8), (uint8_t)argument,
@@ -1297,6 +1331,30 @@ static int acl_event_hook(void *context, const uint8_t *data, int length)
 	uint16_t interrupt_remote_cid = hid_interrupt_channel ? *(const uint16_t *)
 		((const uint8_t *)hid_interrupt_channel +
 			SCEBT_CHANNEL_REMOTE_CID_OFFSET) : 0;
+#ifdef VITA_NS_DS4
+	if (l2cap_packet && packet_handle == switch_acl_handle &&
+	    l2cap_cid == L2CAP_SIGNALING_CID && length >= 16 &&
+	    data[L2CAP_SIGNALING_COMMAND_OFFSET] ==
+		L2CAP_SIGNAL_DISCONNECTION_REQUEST &&
+	    signaling_command_length >= 4) {
+		uint16_t closed_cid = read_le16(data + L2CAP_SIGNALING_DATA_OFFSET);
+		int native_hid = closed_cid &&
+			(closed_cid == control_cid || closed_cid == interrupt_cid);
+		int raw_hid = raw_acl_reconnect &&
+			(closed_cid == L2CAP_LOCAL_CID_HID_CONTROL ||
+			 closed_cid == L2CAP_LOCAL_CID_HID_INTERRUPT);
+		if ((native_hid || raw_hid) && !ds4_hid_closed) {
+			ds4_hid_closed_at = ksceKernelGetSystemTimeLow();
+			ds4_hid_closed = 1;
+			keepalive_active = 0;   /* also stops suppressing SceBt cleanup */
+			__sync_synchronize();
+			uint8_t probe[6] = { 0x5C, 1, (uint8_t)closed_cid,
+				(uint8_t)(closed_cid >> 8), (uint8_t)raw_hid,
+				(uint8_t)native_hid };
+			publish(10, probe, sizeof(probe));
+		}
+	}
+#endif
 	int control_configured = configured_cid &&
 		(configured_cid == control_cid || configured_cid == control_remote_cid);
 	int interrupt_configured = configured_cid &&
@@ -1308,6 +1366,9 @@ static int acl_event_hook(void *context, const uint8_t *data, int length)
 		hid_configured |= HID_CONFIGURED_INTERRUPT;
 		active_reconnect_state = ACTIVE_RECONNECT_IDLE;
 		active_reconnect_attempts = 0;
+#ifdef VITA_NS_DS4
+		ds4_hid_closed = 0;
+#endif
 	} else if (configuration_response && control_configured) {
 		hid_configured |= HID_CONFIGURED_CONTROL;
 		if (active_reconnect_state == ACTIVE_RECONNECT_CONTROL_PENDING) {
@@ -2054,7 +2115,7 @@ static void send_raw_connected_input(void)
 	int changed = input_state_changed();
 	if (last_input_report_time &&
 	    (age < RAW_INPUT_REPORT_INTERVAL_US ||
-	     (!changed && age < INPUT_KEEPALIVE_US)))
+	     (!changed && age < PAD_IDLE_REPORT_US)))
 		return;
 
 	static uint8_t packets[2][RAW_ACL_HEADER_SIZE + PAD_INPUT_SIZE]
@@ -2138,6 +2199,8 @@ static void send_input(void)
 	continuous_input_enabled = 1;
 	pairing_confirmed = 1;
 	bootstrap_output_seen = 1;
+	if (ds4_hid_closed)
+		return;   /* the host closed HID: nothing may be sent any more */
 #endif
 	if (raw_input_active && raw_acl_reconnect &&
 	    active_reconnect_state == ACTIVE_RECONNECT_IDLE &&
@@ -2162,7 +2225,7 @@ static void send_input(void)
 	if ((!subcommands_started && last_input_report_time &&
 		    age < (bootstrap_output_seen ?
 			HID_INITIALIZED_REPORT_INTERVAL_US : INPUT_KEEPALIVE_US)) ||
-		   (subcommands_started && !changed && age < INPUT_KEEPALIVE_US)) {
+		   (subcommands_started && !changed && age < PAD_IDLE_REPORT_US)) {
 		return;
 	}
 	uint8_t report[HID_BOOTSTRAP_REPORT_SIZE];
@@ -2218,6 +2281,33 @@ static void send_input(void)
 	__sync_synchronize();
 	sender_request_pending = 1;
 }
+
+#ifdef VITA_NS_DS4
+/* A real DS4 whose HID channels are closed by the host drops the link; the
+ * Mac then sees it as gone, and it comes back as soon as it reconnects.  The
+ * short delay lets a host that is disconnecting the whole link (Bluetooth
+ * menu > Disconnect) do it first: then nothing is re-paged and a button press
+ * reconnects, as before. */
+static void ds4_handle_hid_closed(void)
+{
+	if (!ds4_hid_closed || reconnect_requested ||
+	    active_reconnect_state != ACTIVE_RECONNECT_IDLE)
+		return;
+	if (ksceKernelGetSystemTimeLow() - ds4_hid_closed_at <
+	    DS4_HID_CLOSED_RECONNECT_DELAY_US)
+		return;
+	if (!switch_acl_handle) {
+		ds4_hid_closed = 0;
+		return;
+	}
+	ds4_hid_closed_at = ksceKernelGetSystemTimeLow();  /* one request per delay */
+	active_reconnect_attempts = 0;
+	reconnect_requested = 1;
+	uint8_t probe[4] = { 0x5C, 2, (uint8_t)switch_acl_handle,
+		(uint8_t)(switch_acl_handle >> 8) };
+	publish(10, probe, sizeof(probe));
+}
+#endif
 
 static void handle_reconnect_request(void)
 {
@@ -3818,6 +3908,9 @@ static int trace_worker(SceSize argc, void *args)
 		handle_l2cap_response();
 		handle_pairing_reset();
 		update_pairing_discoverable();
+#ifdef VITA_NS_DS4
+		ds4_handle_hid_closed();
+#endif
 		handle_reconnect_request();
 		handle_active_reconnect();
 #ifdef VITA_NS_DS4

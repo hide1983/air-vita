@@ -102,7 +102,8 @@ static uint8_t dpad_hat(uint8_t left)
 }
 
 /* Fill the 32-byte "common" part shared by USB and Bluetooth reports. */
-static void fill_common(const ProconState *s, uint8_t counter, uint8_t *c)
+static void fill_common(const ProconState *s, uint8_t counter, uint32_t time_us,
+			uint8_t *c)
 {
 	uint8_t right = s->buttons[PROCON_BUTTON_BYTE_RIGHT];
 	uint8_t shared = s->buttons[PROCON_BUTTON_BYTE_SHARED];
@@ -141,8 +142,10 @@ static void fill_common(const ProconState *s, uint8_t counter, uint8_t *c)
 	c[7] = (left & PROCON_LEFT_BUTTON_ZL) ? 0xff : 0x00;    /* L2 analog */
 	c[8] = (right & PROCON_RIGHT_BUTTON_ZR) ? 0xff : 0x00;  /* R2 analog */
 
-	/* sensor timestamp, 5.33 us units: one tick per report is enough */
-	uint16_t ts = (uint16_t)(counter * 188U);
+	/* sensor timestamp, 16 bits in 16/3 us units, from the real clock: SDL
+	 * and Steam use the difference between two reports to time the motion
+	 * samples (a counter-based value went back to 0 every 64 reports). */
+	uint16_t ts = (uint16_t)(((uint64_t)time_us * 3U) >> 4);
 	c[9] = (uint8_t)ts;
 	c[10] = (uint8_t)(ts >> 8);
 	c[11] = 0x00;                    /* temperature */
@@ -162,14 +165,14 @@ static void fill_common(const ProconState *s, uint8_t counter, uint8_t *c)
 }
 
 size_t ds4_make_input(const ProconState *state, uint8_t counter,
-		      uint8_t report[DS4_INPUT_SIZE])
+		      uint32_t time_us, uint8_t report[DS4_INPUT_SIZE])
 {
 	memset(report, 0, DS4_INPUT_SIZE);
 	report[0] = 0xa1;            /* HIDP DATA | INPUT */
 	report[1] = 0x11;            /* report id */
 	report[2] = 0xc0;            /* HID + CRC flags, as sent by a real DS4 */
 	report[3] = 0x00;
-	fill_common(state, (uint8_t)(counter & 0x3f), report + 4);
+	fill_common(state, (uint8_t)(counter & 0x3f), time_us, report + 4);
 	/* one touch report, both points released */
 	report[36] = 1;              /* num_touch_reports */
 	report[37] = counter;        /* touch timestamp */
@@ -294,7 +297,7 @@ size_t ds4_handle_control(const ProconState *state, const uint8_t *message,
 			}
 		} else if (report_type == HIDP_TYPE_INPUT && id == 0x11) {
 			uint8_t input[DS4_INPUT_SIZE];
-			ds4_make_input(state, 0, input);
+			ds4_make_input(state, 0, 0, input);
 			size_t n = DS4_INPUT_SIZE - 1;   /* without the A1 header */
 			if (n + 1 > DS4_CONTROL_REPLY_MAX)
 				n = DS4_CONTROL_REPLY_MAX - 1;
