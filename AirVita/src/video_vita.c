@@ -178,12 +178,19 @@ void video_set_source_size(int width, int height)
     src_height = height;
 }
 
+/* empty-unit pull state, defined with the pulls below */
+static int pull_armed, pull_off, pull_err_run, pull_floor;
+
 void video_reset(void)
 {
     pthread_mutex_lock(&lock);
     latest = -1;
     pthread_mutex_unlock(&lock);
     src_width = src_height = 0;
+    pull_armed = 0;
+    pull_off = 0;
+    pull_err_run = 0;
+    pull_floor = 0;
 }
 
 /* statistics, logged every ~2 seconds */
@@ -204,7 +211,10 @@ static unsigned int hold_head, hold_tail;
 static SceUInt64 st_hold_total, st_hold_max;
 static unsigned int st_hold_count;
 /* empty-unit pull state (see pull_pending_pictures) */
-static int pull_enabled = 1;
+static int pull_enabled = 1;     /* user setting ("pull" in config.txt) */
+static int pull_armed;           /* only once the decoder has handed a picture */
+static int pull_off;             /* refused 3 times in a row: off until the next stream */
+static int pull_err_run;
 static int pull_floor = 0;
 static SceUInt64 pull_last_probe;
 static unsigned int st_pull_ok, st_pull_empty, st_pull_err, pull_err_total;
@@ -250,7 +260,7 @@ static void stats_frame(SceUInt64 arrival, SceUInt64 decode_us, int len)
         st_hold_total = st_hold_max = 0;
         st_hold_count = 0;
         LOG("pulls: %u ok, %u empty, %u refused, floor %d%s", st_pull_ok, st_pull_empty,
-            st_pull_err, pull_floor, pull_enabled ? "" : " (disabled)");
+            st_pull_err, pull_floor, !pull_enabled ? " (disabled)" : pull_off ? " (off)" : !pull_armed ? " (not yet)" : "");
         st_pull_ok = st_pull_empty = st_pull_err = 0;
         if (st_lat_count)
             LOG("clock check (Mac/Vita sync, may be offset): capture -> received avg %.0f ms max %.0f ms, "
@@ -271,7 +281,9 @@ static void stats_frame(SceUInt64 arrival, SceUInt64 decode_us, int len)
  * Empty-unit pulls.  The Vita decoder keeps a picture back each time a
  * decode call returns none, and never gives those back on its own.  Calling
  * sceAvcdecDecode with an empty access unit returns a pending picture
- * (technique found by the vitaki / wiliwili developers).  A pull that
+ * (technique found by the vitaki / wiliwili developers).  As they do: a NULL
+ * buffer of size 0, and only once the decoder has handed its first picture
+ * (before that it refuses with 0x80620007).  A pull that
  * returns nothing costs several milliseconds, so we learn the smallest
  * hold the decoder accepts ("floor") and only pull above it, probing one
  * lower every few seconds.
@@ -312,7 +324,7 @@ static void record_output(unsigned int count)
 
 static void pull_pending_pictures(void)
 {
-    if (!pull_enabled) return;
+    if (!pull_enabled || !pull_armed || pull_off) return;
     SceUInt64 now = sceKernelGetProcessTimeWide();
     if (pull_floor > 0 && now - pull_last_probe > PULL_PROBE_US) {
         pull_floor--;               /* try to go lower from time to time */
@@ -325,7 +337,7 @@ static void pull_pending_pictures(void)
         int target = pick_target();
         SceAvcdecAu au;
         memset(&au, 0, sizeof(au));
-        au.es.pBuf = es_buffer;
+        au.es.pBuf = NULL;
         au.es.size = 0;
         au.dts.lower = au.dts.upper = 0xFFFFFFFF;
         au.pts.lower = au.pts.upper = 0xFFFFFFFF;
@@ -348,14 +360,15 @@ static void pull_pending_pictures(void)
         int ret = sceAvcdecDecode(&decoder, &au, &array);
         if (ret < 0) {
             st_pull_err++;
-            if (++pull_err_total <= 3)
-                LOG("video: empty-unit pull refused 0x%08X", ret);
-            if (pull_err_total >= 3) {
-                pull_enabled = 0;
-                LOG("video: empty-unit pulls disabled");
+            if (++pull_err_total <= 5)
+                LOG("video: empty-unit pull refused 0x%08X (hold %d)", ret, held);
+            if (++pull_err_run >= 3) {
+                pull_off = 1;
+                LOG("video: empty-unit pulls off until the next stream");
             }
             return;
         }
+        pull_err_run = 0;
         if (array.numOfOutput == 0) {
             st_pull_empty++;
             pull_floor = held;      /* the decoder will not go below this */
@@ -443,6 +456,7 @@ void video_submit(const unsigned char *data, int len, uint64_t capture_local_ns)
     }
     if (array.numOfOutput > 0) {
         frames_ok++;
+        pull_armed = 1;
         record_output(array.numOfOutput);
         pthread_mutex_lock(&lock);
         latest = target;

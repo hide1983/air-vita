@@ -7,7 +7,7 @@
 Homebrew PS Vita (firmware 3.60, HENkaku / Enso, taiHEN) qui :
 
 - se fait voir par le Mac comme un **écran AirPlay** (Centre de contrôle → Recopie de l'écran), avec le son ;
-- envoie les boutons de la Vita au Mac comme une **manette** : en Bluetooth (plugin noyau `vita-ns-controller`, vu comme une manette PS4) ou en Wi-Fi avec l'adaptateur **AirVita Pad** (ESP32-S3) ;
+- envoie les boutons de la Vita au Mac comme une **manette**, en Wi-Fi vers l'adaptateur **AirVita Pad** (ESP32-S3 branché sur le Mac, vu comme une manette PS4 filaire) ;
 - pilote le Mac grâce à l'**agent du Mac** : lancer la recopie, choisir l'écran recopié, ouvrir / fermer des applications et les mettre en plein écran sur la Vita ;
 - joue aux jeux du Mac **à distance** avec un client Moonlight intégré (Sunshine sur le Mac), *expérimental*.
 
@@ -31,10 +31,9 @@ La partie AirPlay est un portage de la bibliothèque d'UxPlay (`uxplay_lib/`, av
 | Pour | Il faut |
 |---|---|
 | **PS Vita** | PS Vita (modèle 1000 ou 2000) en firmware **3.60 à 3.74** avec **HENkaku / Ensō ou h-encore**, **taiHEN** et **VitaShell** (son serveur FTP sert à l'installation) |
-| **Manette Bluetooth** | firmware **3.60** uniquement (le plugin noyau ne s'active pas sur les autres versions) ; sinon, l'adaptateur Wi-Fi |
 | **Mac** | **macOS 13 Ventura** ou plus récent, Apple Silicon ou Intel, sur le **même réseau** que la Vita |
 | **Agent du Mac** | l'accès **Accessibilité** (Réglages Système > Confidentialité et sécurité), donné une fois |
-| **Adaptateur Wi-Fi** (facultatif) | une carte **ESP32-S3 avec USB natif** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, par exemple [cette ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) et un Wi-Fi **2,4 GHz** (box Wi-Fi 7 : désactiver le 802.11be) |
+| **Manette** | l'adaptateur **AirVita Pad** : une carte **ESP32-S3 avec USB natif** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, par exemple [cette ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) et un Wi-Fi **2,4 GHz** (box Wi-Fi 7 : désactiver le 802.11be) |
 | **Jeu à distance** (facultatif, expérimental) | [Sunshine](https://github.com/LizardByte/Sunshine) sur le Mac ; hors de la maison, une box qui redirige les ports (ou UPnP) |
 | **Compiler soi-même** | [VitaSDK](https://vitasdk.org), outils de développement d'Apple, cmake, environ 2 Go libres (programme de l'ESP32 compris) : `make_release.sh` installe ce qui manque |
 
@@ -51,7 +50,7 @@ AirVita, l'agent du Mac et l'assistant d'installation existent en **français** 
 - Vidéo : jusqu'à 1920×1088 et 60 images/s annoncées au Mac (960×544 et 60 images/s par défaut).
 - Son : AAC-ELD pendant la recopie, ALAC en AirPlay audio seul, décodé par ffmpeg. Sur le Mac, choisir l'écran de la Vita comme sortie son si besoin.
 - Manette : boutons, croix, sticks, L/R, Select/Start. Le pavé arrière sert de ZL/ZR (haut) et L3/R3 (bas). HOME et CAPTURE sont dans le menu tactile.
-- Wi-Fi et Bluetooth partagent la même puce sur la Vita : des saccades sont possibles quand les deux tournent (l'adaptateur Wi-Fi évite ce problème).
+- Pas de Bluetooth : sur la Vita, Wi-Fi et Bluetooth partagent une seule radio 2,4 GHz, et le Wi-Fi de la recopie la prend au Bluetooth pendant des secondes entières (touches perdues, liaison coupée). La manette Bluetooth des versions 1.03 et antérieures a été retirée en 1.04 ; l'assistant enlève son plugin de la Vita.
 
 ## Installation
 
@@ -76,25 +75,24 @@ bash make_release.sh
 Ou séparément :
 
 ```sh
-# plugin noyau de manette Bluetooth (accepte les entrées d'AirVita, AIRV00001)
-cd ~/airplayvita/vita-ns-controller && cmake -S . -B build && cmake --build build
 # l'application
 cd ~/airplayvita/AirVita && cmake -S . -B build && cmake --build build
 # l'agent du Mac
 cd ~/airplayvita/AirVita/mac-agent && ./install.sh
 ```
 
-Le plugin `build/vita_ns_controller.skprx` remplace l'ancien fichier dans `ur0:tai/` (même nom, même ligne dans `config.txt` de taiHEN) ; redémarrer ensuite la Vita. Le VPK `build/airvita.vpk` s'installe avec VitaShell.
+Le VPK `build/airvita.vpk` s'installe avec VitaShell. Le programme de l'adaptateur : voir [esp32-pad/README.md](esp32-pad/README.md).
 
 ## Utilisation
 
 1. Lance AirVita : le menu affiche le nom AirPlay, l'adresse IP, l'état de la manette et du son.
 2. Recopie : touche **LANCER LA RECOPIE** (l'agent du Mac la démarre), ou sur le Mac : Centre de contrôle → **Recopie de l'écran** → « PS Vita ».
-3. Manette Bluetooth : si la Vita a déjà été jumelée au Mac, appuie sur un bouton pour reconnecter. Sinon, maintiens **JUMELER** 2 secondes, puis ajoute « Wireless Controller » dans Réglages Système → Bluetooth.
+3. Manette : branche l'adaptateur AirVita Pad au Mac ; AirVita le trouve tout seul, sur la box comme sur le Wi-Fi de la carte (touche la tuile **Adaptateur Wi-Fi** pour relancer la recherche).
+4. Sans box : sur la Vita, rejoins le Wi-Fi de la carte (choisi dans l'assistant). La recopie passe alors par la carte, branchée au Mac.
 4. Touche l'écran avant pour afficher ou masquer le menu.
 5. Maintiens **SELECT + START** 2 secondes pour quitter.
 
-Tuiles du menu : Home / PS, Capture, L / ZL et R / ZR (inverser), Jumeler (ou Adaptateur Wi-Fi), Applis du Mac, Jouer à distance, Lancer la recopie / Masquer. En haut : **FR | EN**. Dans la carte d'état : **Écran du Mac**.
+Tuiles du menu : Home / PS, Capture, L / ZL et R / ZR (inverser), Adaptateur Wi-Fi, Applis du Mac, Jouer à distance, Lancer la recopie / Masquer. En haut : **FR | EN** ; sous le titre, la **barre Wi-Fi** (réseau et adresse de la Vita ; la toucher ouvre les Paramètres Wi-Fi pour passer de la box au Wi-Fi de la carte) et le bouton **« Réactif · 60 » / « Net · 30 »** (images par seconde demandées au Mac : à 30, deux fois plus de données par image, image plus nette quand le débit est faible, un peu plus de retard). Dans la carte d'état : **Écran du Mac**.
 
 ## Réglages : `ux0:data/AirVita/config.txt`
 
@@ -102,15 +100,15 @@ Tuiles du menu : Home / PS, Capture, L / ZL et R / ZR (inverser), Jumeler (ou Ad
 name=PS Vita          # nom de l'écran AirPlay
 width=960             # taille annoncée au Mac (jusqu'à 1920×1088)
 height=544
-fps=60                # 30 ou 60
+fps=60                # 60 ou 30 (bouton « Réactif · 60 / Net · 30 »)
 pull=1
 audio=1               # 0 : le son reste sur le Mac
 audio_buffer=120      # tampon audio en ms (20 à 500) : plus petit = moins de retard
 lang=fr               # fr ou en (bouton FR | EN du menu)
 swap_l=0              # 1 : échange L et ZL
 swap_r=0              # 1 : échange R et ZR
-pad=bt                # bt : Bluetooth ; wifi : adaptateur AirVita Pad
-pad_ip=               # adresse de l'adaptateur si la recherche échoue
+pad_ip=               # adresse fixe de l'adaptateur (laisser vide : il a deux adresses, box et Wi-Fi de la carte)
+wifi_uri=             # page ouverte par la barre Wi-Fi (settings_dlg:wifi par défaut)
 mac_ip=               # adresse du Mac si la recherche échoue
 app_fullscreen=1      # 0 : ne pas mettre en plein écran les applications ouvertes
 auto_mirror=0         # 1 : lancer la recopie à l'ouverture d'AirVita
@@ -118,7 +116,7 @@ auto_mirror=0         # 1 : lancer la recopie à l'ouverture d'AirVita
 
 ## Manette par le Wi-Fi (adaptateur ESP32-S3)
 
-Au lieu du Bluetooth, la Vita peut envoyer ses touches par le Wi-Fi à un petit adaptateur ESP32-S3 branché sur le Mac, qui se présente comme une manette PS4 filaire. Voir [esp32-pad/README.md](esp32-pad/README.md) ; l'assistant programme la carte et règle `pad=wifi`.
+La Vita envoie ses touches par le Wi-Fi à un petit adaptateur ESP32-S3 branché sur le Mac, qui se présente comme une manette PS4 filaire. Voir [esp32-pad/README.md](esp32-pad/README.md) ; l'assistant programme la carte. Sans l'adaptateur, la recopie marche mais il n'y a pas de manette.
 
 ## Ouvrir des applications du Mac depuis la Vita
 
@@ -145,6 +143,7 @@ Le bouton **ÉCRAN DU MAC** (dans la carte d'état du menu) ouvre la liste des �
 
 - un **écran du Mac** (intégré, moniteur externe…) : la Vita recopie celui-là ;
 - **ÉCRAN SÉPARÉ** : la Vita devient un écran à part (bureau étendu) ;
+- **NETTETÉ MAXIMALE** : l'inverse, l'écran principal du Mac recopie la Vita, mise à sa meilleure définition (jusqu'à 1280×720) ; le Mac dessine directement à la taille envoyée, sans double réduction (l'écran du Mac est plus grossier pendant ce temps) ;
 - **RÉGLAGE DU MAC** : AirVita ne change plus rien, macOS décide.
 
 Le point vert indique ce que la Vita affiche en ce moment. Le choix est appliqué tout de suite si la recopie tourne, et l'agent le garde (`screen.txt` dans `~/Library/Application Support/AirVita`) pour le réappliquer après chaque **LANCER LA RECOPIE**. L'agent passe par CoreGraphics (le même réglage que « Recopier » dans Réglages Système > Moniteurs), sans permission supplémentaire.
@@ -180,7 +179,7 @@ La recopie AirPlay ne marche que sur le réseau de la maison (c'est le Mac qui s
 
 - **Image et son** : [Sunshine](https://github.com/LizardByte/Sunshine) sur le Mac, client Moonlight **intégré à AirVita** (`src/moonlight.c`, avec [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) et la `libgamestream` de [moonlight-embedded](https://github.com/moonlight-stream/moonlight-embedded) dans `third_party/`). C'est la Vita qui se connecte au Mac : hors de chez soi, il suffit de rediriger les ports de Sunshine sur la box vers le Mac (TCP 47984, 47989, 48010 ; UDP 47998-48000, 48002, 48010), ou de laisser Sunshine les ouvrir (UPnP).
 - **Sur la Vita** : la tuile **Jouer à distance**. Choix **Maison** (le Mac trouvé par l'agent) ou **Internet** (`remote_pad_host`), appairage avec le code affiché, liste des jeux de Sunshine, puis le jeu en plein écran : vidéo par le même décodeur matériel qu'AirPlay, son Opus par ffmpeg, l'écran sert de souris (glisser, toucher = clic, deux doigts = clic droit). SELECT + START (2 s) revient à AirVita (le jeu continue sur le Mac ; « Fermer le jeu » l'arrête). Le bouton « Appli Moonlight » ouvre l'application séparée, en secours.
-- **Boutons** : Sunshine ne sait pas créer de manette sur macOS. Les touches passent par la manette Bluetooth (à la maison) ou par l'adaptateur ESP32-S3 branché au Mac. Avec l'application Moonlight séparée, le plugin `remote-pad/` (`airvita_remote_pad.suprx`, sections `*XYZZ00002` et `*VMOON0001` de taiHEN) envoie les touches à l'adaptateur ; à distance il les envoie à `remote_pad_host:remote_pad_port` (port UDP redirigé par la box vers l'adaptateur).
+- **Boutons** : Sunshine ne sait pas créer de manette sur macOS. Les touches passent par l'adaptateur ESP32-S3 branché au Mac. Avec l'application Moonlight séparée, le plugin `remote-pad/` (`airvita_remote_pad.suprx`, sections `*XYZZ00002` et `*VMOON0001` de taiHEN) envoie les touches à l'adaptateur ; à distance il les envoie à `remote_pad_host:remote_pad_port` (port UDP redirigé par la box vers l'adaptateur).
 - **Appairage automatique** : à la maison, AirVita demande à l'agent (`SUNPIN`) de taper le code dans Sunshine par son API (`https://localhost:47990/api/pin`), avec l'identifiant Sunshine enregistré par l'assistant dans `~/Library/Application Support/AirVita/sunshine.netrc`.
 - **Compilation** : il faut `vdpm curl expat` (en plus de ffmpeg). Sans eux, AirVita se compile sans le client intégré et la page l'indique.
 
@@ -211,5 +210,5 @@ Le journal est dans `ux0:data/AirVita/log.txt` (sur la Vita) et `~/Library/Logs/
 - `compat/plist.c` : remplace libplist (LGPL-2.1+).
 - `third_party/moonlight-common-c` (GPL-3.0) et `third_party/libgamestream` (GPL-3.0, moonlight-embedded), voir leurs `README.AirVita`.
 - `sce_gap.ld` : d'après juanjsebgarcia/vita-moonlight (GPL-3.0).
-- `vita-ns-controller` : licence MIT (kyokuheishin).
+- `src/touch_map.h` : vient de vita-ns-controller, licence MIT (kyokuheishin), mention dans le fichier.
 - Le reste d'AirVita : GPL-3.0-or-later.

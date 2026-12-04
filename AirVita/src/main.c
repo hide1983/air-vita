@@ -1,9 +1,11 @@
 /*
- * AirVita - AirPlay screen-mirroring receiver + Bluetooth controller for PS Vita
+ * AirVita - AirPlay screen-mirroring receiver + Wi-Fi controller for PS Vita
  *
  *  - The Mac sees the Vita as an AirPlay display (UxPlay library port).
- *  - The Vita buttons are sent to the Mac as a Bluetooth "Pro Controller"
- *    through the vita-ns-controller kernel plugin.
+ *  - The Vita buttons go over Wi-Fi to the AirVita Pad adapter (ESP32-S3)
+ *    plugged into the Mac, which shows up there as a wired PS4 controller.
+ *    No Bluetooth: it shares the Vita's only 2.4 GHz radio with the Wi-Fi of
+ *    the mirroring, and loses it for seconds at a time.
  *
  * Copyright (c) 2026 AirVita contributors. GPL-3.0-or-later.
  */
@@ -30,7 +32,6 @@
 #include "dnssd.h"
 #include "logger.h"
 
-#include "vita_ns_pad.h"
 #include "touch_map.h"
 
 #include "log.h"
@@ -45,6 +46,11 @@
 #include "vita_compat.h"
 
 #define CONFIG_PATH   AIRVITA_DATA_DIR "/config.txt"
+/* Wi-Fi page of the system Settings (homebrew cannot choose the network
+ * itself: no such call in SceNetCtl). "wifi_uri" in config.txt overrides it;
+ * if the system refuses it, the Settings home page opens instead. */
+#define WIFI_SETTINGS_URI          "settings_dlg:wifi"
+#define WIFI_SETTINGS_FALLBACK_URI "settings_dlg:"
 #define KEYFILE_PATH  AIRVITA_DATA_DIR "/airplay.pem"
 
 #define COLOR_BG      RGBA8(0, 0, 0, 255)
@@ -69,8 +75,8 @@ typedef struct {
     char agent_token[40];
     int app_fullscreen; /* OUVRIR also moves the app to the Vita screen, full screen */
     int auto_mirror;    /* ask the Mac agent to start mirroring when AirVita starts */
-    int pad_wifi;       /* controller through the AirVita Pad adapter instead of Bluetooth */
     char pad_ip[32];    /* optional: fixed address of the adapter */
+    char wifi_uri[96];  /* system page opened by the Wi-Fi button */
     char moonlight_id[16]; /* "Jouer à distance": title id of Moonlight */
     char internet_host[128]; /* remote_pad_host: the home box seen from the Internet */
     int stream_fps;        /* built-in Moonlight client */
@@ -97,8 +103,8 @@ static void config_defaults(void)
     cfg.agent_token[0] = 0;
     cfg.app_fullscreen = 1;
     cfg.auto_mirror = 0;
-    cfg.pad_wifi = 0;
     cfg.pad_ip[0] = 0;
+    snprintf(cfg.wifi_uri, sizeof(cfg.wifi_uri), "%s", WIFI_SETTINGS_URI);
     snprintf(cfg.moonlight_id, sizeof(cfg.moonlight_id), "XYZZ00002");
     cfg.internet_host[0] = 0;
     cfg.stream_fps = 60;
@@ -132,8 +138,11 @@ static void config_load(void)
         else if (!strcmp(key, "agent_token")) snprintf(cfg.agent_token, sizeof(cfg.agent_token), "%s", val);
         else if (!strcmp(key, "app_fullscreen")) cfg.app_fullscreen = atoi(val) ? 1 : 0;
         else if (!strcmp(key, "auto_mirror")) cfg.auto_mirror = atoi(val) ? 1 : 0;
-        else if (!strcmp(key, "pad")) cfg.pad_wifi = !strcmp(val, "wifi");
+        else if (!strcmp(key, "pad")) { /* old "pad=bt|wifi": always the Wi-Fi adapter now */ }
         else if (!strcmp(key, "pad_ip")) snprintf(cfg.pad_ip, sizeof(cfg.pad_ip), "%s", val);
+        else if (!strcmp(key, "wifi_uri")) {
+            if (val[0]) snprintf(cfg.wifi_uri, sizeof(cfg.wifi_uri), "%s", val);
+        }
         else if (!strcmp(key, "swap_l")) cfg.options = (cfg.options & ~VITA_NS_TOUCH_SWAP_LEFT) | (atoi(val) ? VITA_NS_TOUCH_SWAP_LEFT : 0);
         else if (!strcmp(key, "swap_r")) cfg.options = (cfg.options & ~VITA_NS_TOUCH_SWAP_RIGHT) | (atoi(val) ? VITA_NS_TOUCH_SWAP_RIGHT : 0);
         else if (!strcmp(key, "remote_pad_host")) snprintf(cfg.internet_host, sizeof(cfg.internet_host), "%s", val);
@@ -173,6 +182,7 @@ static void config_clamp_to_decoder(void)
     if (cfg.width > video_max_width()) cfg.width = video_max_width();
     if (cfg.height > video_max_height()) cfg.height = video_max_height();
     if (cfg.max_fps < 10 || cfg.max_fps > 60) cfg.max_fps = 60;
+    if (cfg.max_fps > 30 && cfg.max_fps < 60) cfg.max_fps = 60;   /* only 60 or 30 now (45 removed) */
 }
 
 static void config_save(void)
@@ -185,7 +195,8 @@ static void config_save(void)
     fprintf(f, "audio=%d\naudio_buffer=%d\n", cfg.audio, cfg.audio_buffer);
     fprintf(f, "mac_ip=%s\nagent_port=%d\nagent_token=%s\napp_fullscreen=%d\nauto_mirror=%d\n", cfg.mac_ip,
             cfg.agent_port, cfg.agent_token, cfg.app_fullscreen, cfg.auto_mirror);
-    fprintf(f, "pad=%s\npad_ip=%s\n", cfg.pad_wifi ? "wifi" : "bt", cfg.pad_ip);
+    fprintf(f, "pad_ip=%s\n", cfg.pad_ip);
+    if (strcmp(cfg.wifi_uri, WIFI_SETTINGS_URI)) fprintf(f, "wifi_uri=%s\n", cfg.wifi_uri);
     fprintf(f, "swap_l=%d\nswap_r=%d\n", (cfg.options & VITA_NS_TOUCH_SWAP_LEFT) ? 1 : 0,
             (cfg.options & VITA_NS_TOUCH_SWAP_RIGHT) ? 1 : 0);
     fprintf(f, "moonlight_titleid=%s\n", cfg.moonlight_id);
@@ -497,7 +508,7 @@ enum {
     BTN_CAPTURE,
     BTN_SWAP_L,
     BTN_SWAP_R,
-    BTN_PAIR,
+    BTN_ADAPTER,
     BTN_APPS,
     BTN_REMOTE,
     BTN_HIDE,
@@ -534,6 +545,12 @@ static const button_t app_buttons[APB_COUNT] = {
 
 /* FR | EN, in the header of the main menu */
 static const button_t lang_button = { 196, 36, 104, 40, "LANG" };
+/* under the title: the Wi-Fi network the Vita is on, touch to change it */
+static const button_t wifi_button = { 34, 74, 362, 30, "WIFI" };
+/* next to it: picture rate asked from the Mac, 60 or 30. Fewer pictures =
+ * more data per picture (sharper when the bitrate is low), but the Vita's
+ * decoder holds a few pictures, so a little more delay */
+static const button_t fps_button = { 404, 74, 112, 30, "FPS" };
 
 /* "Écran du Mac" button, in the status card of the main menu */
 static const button_t screen_button = { 712, 130, 194, 72, "ECRAN" };
@@ -543,7 +560,9 @@ static const button_t screen_button = { 712, 130, 194, 72, "ECRAN" };
 #define SCR_Y(i) (134 + ((i) / 2) * 70)
 #define SCR_W 436
 #define SCR_H 62
-#define SCR_ENTRIES (1 + MAC_REMOTE_MAX_SCREENS)
+/* separate display, maximum sharpness, then the Mac's screens: 4 rows of 2 */
+#define SCR_FIXED 2
+#define SCR_ENTRIES 8
 
 enum { SCB_REFRESH = 0, SCB_AUTO, SCB_AIRPLAY, SCB_BACK, SCB_COUNT };
 static const button_t screen_buttons[SCB_COUNT] = {
@@ -595,8 +614,33 @@ static void draw_exit_bar(vita2d_pgf *font, unsigned int exit_hold)
     ui_progress(354, 500, 252, 6, p, UI_TRACK, UI_WARN);
 }
 
+/* "Réactif · 60" / "Net · 30": the Mac reads maxFPS when it connects, so a
+ * running mirroring is restarted (the Mac agent starts it again) */
+static void set_picture_rate(int fps)
+{
+    cfg.max_fps = fps;
+    config_save();
+    if (raop) raop_set_plist(raop, "maxFPS", fps);
+    LOG("picture rate: %d fps%s", fps, connections > 0 ? ", restarting the mirroring" : "");
+    if (connections > 0) {
+        restart_httpd();
+        mac_remote_request_mirror(1);
+    }
+}
+
+/* the system Settings, Wi-Fi page: AirVita stays open behind it */
+static void open_wifi_settings(void)
+{
+    int r = sceAppMgrLaunchAppByUri(0xFFFFF, cfg.wifi_uri);
+    LOG("Wi-Fi settings: %s -> 0x%08X", cfg.wifi_uri, r);
+    if (r < 0) {
+        r = sceAppMgrLaunchAppByUri(0xFFFFF, WIFI_SETTINGS_FALLBACK_URI);
+        LOG("Wi-Fi settings: %s -> 0x%08X", WIFI_SETTINGS_FALLBACK_URI, r);
+    }
+}
+
 static void draw_overlay(vita2d_pgf *font, const char *ip, int gate_ok, uint8_t touch_buttons,
-                         unsigned int pair_hold, int pair_queued, unsigned int exit_hold)
+                         unsigned int exit_hold)
 {
     char line[192], detail[192], status[160];
     ui_background(mirroring);
@@ -611,19 +655,28 @@ static void draw_overlay(vita2d_pgf *font, const char *ip, int gate_ok, uint8_t 
     ui_round_rect(lb->x + 3 + (i18n_en ? lhalf : 0), lb->y + 3, lhalf - 6, lb->h - 6, (lb->h - 6) / 2, UI_ACCENT);
     ui_text_centered(font, lb->x, lhalf, lb->y + 27, 0.68f, i18n_en ? UI_MUTED : UI_TEXT, "FR");
     ui_text_centered(font, lb->x + lhalf, lhalf, lb->y + 27, 0.68f, i18n_en ? UI_TEXT : UI_MUTED, "EN");
-    snprintf(line, sizeof(line), TR("Écran AirPlay « %s »  ·  %s", "AirPlay screen \"%s\"  ·  %s"), cfg.name, ip);
-    ui_text_fit(font, 40, 94, 470, 0.7f, UI_MUTED, line);
+    /* Wi-Fi network: touch to open the system's Wi-Fi settings */
+    {
+        char ssid[40];
+        airvita_get_ssid(ssid, sizeof(ssid));
+        const button_t *wb = &wifi_button;
+        ui_round_rect(wb->x, wb->y, wb->w, wb->h, wb->h / 2, UI_TILE);
+        snprintf(line, sizeof(line), TR("Wi-Fi « %s »  ·  %s  ›", "Wi-Fi \"%s\"  ·  %s  ›"),
+                 ssid[0] ? ssid : "?", ip);
+        ui_text_fit(font, wb->x + 14, wb->y + 21, wb->w - 24, 0.62f, UI_MUTED, line);
+
+        const button_t *fb = &fps_button;
+        int fps = cfg.max_fps;
+        ui_round_rect(fb->x, fb->y, fb->w, fb->h, fb->h / 2, fps <= 30 ? UI_ACCENT : UI_TILE);
+        ui_text_centered(font, fb->x, fb->w, fb->y + 21, 0.6f, UI_TEXT,
+                         fps <= 30 ? TR("Net · 30", "Sharp · 30") : TR("Réactif · 60", "Fast · 60"));
+    }
 
     /* header pills: controller and sound, right-aligned */
     const char *pad_text;
     unsigned int pad_dot;
-    if (cfg.pad_wifi) {
-        pad_text = gate_ok ? TR("Manette Wi-Fi", "Wi-Fi controller") : TR("Manette Wi-Fi : recherche", "Wi-Fi controller: searching");
-        pad_dot = gate_ok ? UI_OK : UI_WARN;
-    } else {
-        pad_text = gate_ok ? TR("Manette Bluetooth", "Bluetooth controller") : TR("Plugin manette absent", "Controller plugin missing");
-        pad_dot = gate_ok ? UI_OK : UI_BAD;
-    }
+    pad_text = gate_ok ? TR("Manette Wi-Fi", "Wi-Fi controller") : TR("Manette Wi-Fi : recherche", "Wi-Fi controller: searching");
+    pad_dot = gate_ok ? UI_OK : UI_WARN;
     int ast = audio_get_state();
     unsigned int audio_dot = ast == AUDIO_ST_PLAY ? UI_OK
                            : (ast == AUDIO_ST_OFF || ast == AUDIO_ST_MISSING) ? UI_DIM : UI_WARN;
@@ -692,15 +745,11 @@ static void draw_overlay(vita2d_pgf *font, const char *ip, int gate_ok, uint8_t 
     draw_tile(font, &buttons[BTN_SWAP_R], "R / ZR", TR("Inverser R et ZR", "Swap R and ZR"), 0, 0,
               (cfg.options & VITA_NS_TOUCH_SWAP_RIGHT) ? 1 : 0, 0.0f);
 
-    if (cfg.pad_wifi) {
+    {
         pad_wifi_get_status(status, sizeof(status));
         const char *s = strstr(status, ": ");   /* without "Manette Wi-Fi : " / "Wi-Fi controller: " */
         s = s ? s + 2 : status;
-        draw_tile(font, &buttons[BTN_PAIR], TR("Adaptateur Wi-Fi", "Wi-Fi adapter"), s, 0, 0, -1, 0.0f);
-    } else {
-        float progress = pair_hold >= HOLD_FRAMES ? 1.0f : (float) pair_hold / HOLD_FRAMES;
-        draw_tile(font, &buttons[BTN_PAIR], TR("Jumeler", "Pair"), pair_queued ? TR("Ajoute-la sur le Mac", "Add it on the Mac") : TR("Maintenir 2 s", "Hold 2 s"),
-                  0, pair_queued, -1, progress);
+        draw_tile(font, &buttons[BTN_ADAPTER], TR("Adaptateur Wi-Fi", "Wi-Fi adapter"), s, 0, 0, -1, 0.0f);
     }
     draw_tile(font, &buttons[BTN_APPS], TR("Applis du Mac", "Mac apps"), TR("Ouvrir · afficher · fermer", "Open · show · quit"), 0, 0, -1, 0.0f);
     draw_tile(font, &buttons[BTN_REMOTE], TR("Jouer à distance", "Remote play"), TR("Sunshine · expérimental", "Sunshine · experimental"), 0, 0, -1, 0.0f);
@@ -880,7 +929,7 @@ static void draw_screens_page(vita2d_pgf *font, unsigned int exit_hold)
         ui_round_rect(40, 134, 880, 254, 18, ui_alpha(UI_CARD, 140));
         ui_text_centered(font, 40, 880, 262, 0.8f, UI_MUTED, busy ? TR("Demande de la liste au Mac...", "Asking the Mac for the list...") : TR("Touche « Actualiser »", "Touch \"Refresh\""));
     } else {
-        for (int i = 0; i < 1 + n && i < SCR_ENTRIES; i++) {
+        for (int i = 0; i < SCR_FIXED + n && i < SCR_ENTRIES; i++) {
             int x = SCR_X(i), y = SCR_Y(i);
             int sel, live;
             const char *title;
@@ -891,9 +940,15 @@ static void draw_screens_page(vita2d_pgf *font, unsigned int exit_hold)
                 title = TR("Écran séparé", "Separate display");
                 snprintf(sub, sizeof(sub), "%s", live ? TR("Affiché sur la Vita  ·  bureau étendu", "Shown on the Vita  ·  extended desktop")
                                                       : TR("La Vita devient un écran à part (étendre)", "The Vita becomes a screen of its own (extend)"));
+            } else if (i == 1) {
+                sel = !strcmp(choice, "sharp");
+                live = sel && vita_on;
+                title = TR("Netteté maximale", "Maximum sharpness");
+                snprintf(sub, sizeof(sub), "%s", TR("Le Mac passe à la taille de la Vita (écran du Mac grossier)",
+                                                    "The Mac uses the Vita's size (coarse on the Mac)"));
             } else {
-                const mac_screen_t *sc = &list[i - 1];
-                sel = screen_selected(choice, sc);
+                const mac_screen_t *sc = &list[i - SCR_FIXED];
+                sel = screen_selected(choice, sc) && strcmp(choice, "sharp");
                 live = vita_on && shown == sc->id;
                 title = sc->name;
                 snprintf(sub, sizeof(sub), "%s%d x %d%s", live ? TR("Affiché sur la Vita  ·  ", "Shown on the Vita  ·  ") : "", sc->w, sc->h,
@@ -1096,7 +1151,7 @@ static void draw_moonlight_page(vita2d_pgf *font, int internet, unsigned int exi
             break;
         default:
             title = TR("Jouer aux jeux du Mac", "Play the Mac's games");
-            text = TR("Sunshine envoie l'image et le son ; les touches passent par la manette (Bluetooth ou adaptateur Wi-Fi) et l'écran sert de souris.", "Sunshine sends the picture and the sound; the buttons go through the controller (Bluetooth or Wi-Fi adapter) and the screen is a mouse.");
+            text = TR("Sunshine envoie l'image et le son ; les touches passent par l'adaptateur Wi-Fi et l'écran sert de souris.", "Sunshine sends the picture and the sound; the buttons go through the Wi-Fi adapter and the screen is a mouse.");
             break;
         }
         ui_round_rect(40, 140, 880, 250, 18, ui_alpha(UI_CARD, 200));
@@ -1271,10 +1326,7 @@ int main(void)
     LOG("Wi-Fi connected, IP %s", ip);
     mac_remote_init(cfg.name, cfg.agent_token, cfg.mac_ip, cfg.agent_port);
     mac_remote_set_show_after_open(cfg.app_fullscreen);
-    if (cfg.pad_wifi) {
-        vitaNsPadDisable();   /* the Bluetooth plugin, if installed, stays out of the way */
-        pad_wifi_init(cfg.agent_token, cfg.pad_ip);
-    }
+    pad_wifi_init(cfg.agent_token, cfg.pad_ip);
 
     /* OpenSSL entropy from the Vita hardware RNG */
     unsigned char seed[64];
@@ -1302,8 +1354,7 @@ int main(void)
     SceTouchData front, rear;
     int overlay = 1;
     int front_latched = 0;
-    unsigned int exit_hold = 0, pair_hold = 0;
-    int pair_queued = 0;
+    unsigned int exit_hold = 0;
     int gate_ok = 0;
     unsigned int frame_no = 0;
     int auto_mirror_done = !cfg.auto_mirror;
@@ -1326,6 +1377,25 @@ int main(void)
             restart_httpd();
         }
 
+        /* another Wi-Fi network (Settings opened from the Wi-Fi button, or the
+         * Vita moved between the box and the adapter's own Wi-Fi): new address,
+         * so announce the AirPlay screen again and look for the adapter again */
+        if (frame_no % 60 == 30 && airvita_net_connected()) {
+            char now_ip[32];
+            if (airvita_get_ip_string(now_ip, sizeof(now_ip)) == 0 && now_ip[0] && strcmp(now_ip, "0.0.0.0") &&
+                strcmp(now_ip, ip)) {
+                char ssid[40];
+                airvita_get_ssid(ssid, sizeof(ssid));
+                LOG("network changed: \"%s\", IP %s (was %s)", ssid, now_ip, ip);
+                snprintf(ip, sizeof(ip), "%s", now_ip);
+                pad_wifi_rediscover();
+                if (!mirroring && connections == 0) {
+                    stop_airplay();
+                    if (start_airplay() < 0) LOG("AirPlay server did not restart");
+                }
+            }
+        }
+
         memset(&pad, 0, sizeof(pad));
         if (sceCtrlPeekBufferPositive(0, &pad, 1) < 1) {
             pad.buttons = 0;
@@ -1337,7 +1407,6 @@ int main(void)
         sceTouchPeek(SCE_TOUCH_PORT_BACK, &rear, 1);
 
         uint8_t touch_buttons = rear_touch_buttons(&rear);
-        int pair_touched = 0;
 
         int streaming_now = ml_streaming();
         if (streaming_now && !was_streaming) {
@@ -1436,14 +1505,16 @@ int main(void)
                 if (!front_latched && !mac_remote_busy()) {
                     mac_screen_t list[MAC_REMOTE_MAX_SCREENS];
                     int n = mac_remote_get_screens(list, MAC_REMOTE_MAX_SCREENS, NULL, 0, NULL, NULL);
-                    for (int i = 0; i < 1 + n && i < SCR_ENTRIES; i++) {
+                    for (int i = 0; i < SCR_FIXED + n && i < SCR_ENTRIES; i++) {
                         button_t b = { SCR_X(i), SCR_Y(i), SCR_W, SCR_H, NULL };
                         if (!point_in(&b, x, y)) continue;
                         if (i == 0) {
                             mac_remote_request_screen("ext");
+                        } else if (i == 1) {
+                            mac_remote_request_screen("sharp");
                         } else {
                             char id[16];
-                            snprintf(id, sizeof(id), "%u", list[i - 1].id);
+                            snprintf(id, sizeof(id), "%u", list[i - SCR_FIXED].id);
                             mac_remote_request_screen(id);
                         }
                     }
@@ -1495,12 +1566,8 @@ int main(void)
             } else {
                 if (point_in(&buttons[BTN_HOME], x, y)) touch_buttons |= VITA_NS_TOUCH_HOME;
                 if (point_in(&buttons[BTN_CAPTURE], x, y)) touch_buttons |= VITA_NS_TOUCH_CAPTURE;
-                if (point_in(&buttons[BTN_PAIR], x, y)) {
-                    if (cfg.pad_wifi) {
-                        if (!front_latched) pad_wifi_rediscover();
-                    } else {
-                        pair_touched = 1;
-                    }
+                if (point_in(&buttons[BTN_ADAPTER], x, y)) {
+                    if (!front_latched) pad_wifi_rediscover();
                 }
                 if (!front_latched) {
                     if (point_in(&buttons[BTN_SWAP_L], x, y)) {
@@ -1519,6 +1586,11 @@ int main(void)
                         char home[64];
                         ml_internet = !ml_home_address(home, sizeof(home)) && cfg.internet_host[0];
                         if (ml_state() == ML_IDLE || ml_state() == ML_ERROR) ml_connect(ml_internet);
+                    } else if (point_in(&wifi_button, x, y)) {
+                        open_wifi_settings();
+                    } else if (point_in(&fps_button, x, y)) {
+                        /* 60 <-> 30 (45 was tried: a 30 fps game then came out at 15) */
+                        set_picture_rate(cfg.max_fps > 30 ? 30 : 60);
                     } else if (point_in(&lang_button, x, y)) {
                         i18n_en = !i18n_en;
                         LOG("language: %s", i18n_en ? "en" : "fr");
@@ -1540,23 +1612,8 @@ int main(void)
         uint32_t sticks = (uint32_t) pad.lx | ((uint32_t) pad.ly << 8) |
                           ((uint32_t) pad.rx << 16) | ((uint32_t) pad.ry << 24);
         if (streaming_now) ml_controller(pad.buttons, pad.lx, pad.ly, pad.rx, pad.ry, touch_buttons);
-        if (cfg.pad_wifi) {
-            pad_wifi_submit(pad.buttons, sticks, touch_buttons | cfg.options, 1);
-            gate_ok = pad_wifi_ready();
-        } else {
-            gate_ok = vitaNsPadSubmitInput(pad.buttons, sticks, touch_buttons | cfg.options) >= 0;
-        }
-
-        if (pair_touched) {
-            if (pair_hold < HOLD_FRAMES) pair_hold++;
-            if (pair_hold >= HOLD_FRAMES && !pair_queued) {
-                pair_queued = vitaNsPadStartPairing() >= 0;
-                LOG("Bluetooth pairing requested: %s", pair_queued ? "ok" : "refused");
-            }
-        } else {
-            pair_hold = 0;
-            pair_queued = 0;
-        }
+        pad_wifi_submit(pad.buttons, sticks, touch_buttons | cfg.options, 1);
+        gate_ok = pad_wifi_ready();
 
         if ((pad.buttons & (SCE_CTRL_SELECT | SCE_CTRL_START)) == (SCE_CTRL_SELECT | SCE_CTRL_START)) {
             if (exit_hold < HOLD_FRAMES) exit_hold++;
@@ -1595,7 +1652,7 @@ int main(void)
             app_count = mac_remote_get_apps(apps, MAC_REMOTE_MAX_APPS);
             draw_apps_page(font, apps, app_count, list_open, app_mode, exit_hold);
         } else if (show_overlay) {
-            draw_overlay(font, ip, gate_ok, touch_buttons, pair_hold, pair_queued, exit_hold);
+            draw_overlay(font, ip, gate_ok, touch_buttons, exit_hold);
         }
         vita2d_end_drawing();
         vita2d_wait_rendering_done();
@@ -1619,7 +1676,6 @@ int main(void)
 out:
     LOG("AirVita exiting");
     ml_fini();
-    vitaNsPadDisable();
     vita2d_wait_rendering_done();
     mac_remote_free_icons();
     mac_remote_fini();

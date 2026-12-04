@@ -7,7 +7,7 @@
 PS Vita homebrew that turns the console into an **AirPlay display for the Mac** (screen mirroring with sound) and a **controller** for the Mac's games.
 
 - **Screen mirroring**: the Vita shows up as an AirPlay display ("PS Vita") in the Mac's Control Center. H.264 video decoded by the Vita's chip, AAC-ELD / ALAC sound. From the Vita, choose which Mac screen is mirrored, or make it a separate display.
-- **Controller**: over Bluetooth (the Vita shows up as a PS4 controller or Pro Controller), or over Wi-Fi with the **AirVita Pad** adapter (ESP32-S3 plugged into the Mac, seen as a wired PS4 controller).
+- **Controller**: over Wi-Fi with the **AirVita Pad** adapter (ESP32-S3 plugged into the Mac, seen as a wired PS4 controller). The Vita's Bluetooth is not used: it shares the console's only 2.4 GHz radio with the Wi-Fi of the mirroring, which takes it away for seconds at a time (Bluetooth controller removed in 1.04). **No router** (1.05): the board has its own Wi-Fi and is also a USB network card for the Mac; mirroring and the controller then go through it.
 - **Driving the Mac from the Vita** (Mac agent): start mirroring, open / quit applications, show them full screen on the Vita.
 - **Remote play** (*experimental*): Moonlight client built into AirVita, with Sunshine on the Mac (at home or over the Internet).
 - **AirVita Installer**: Mac application that installs everything without technical knowledge, including programming the ESP32-S3 adapter.
@@ -33,10 +33,9 @@ Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) and a
 | For | You need |
 |---|---|
 | **PS Vita** | a PS Vita (1000 or 2000 model) on firmware **3.60 to 3.74** with **HENkaku / Ensō or h-encore**, **taiHEN** and **VitaShell** (its FTP server is used for the installation) |
-| **Bluetooth controller** | firmware **3.60** only (the kernel plugin does not start on other versions); otherwise, the Wi-Fi adapter |
 | **Mac** | **macOS 13 Ventura** or later, Apple Silicon or Intel, on the **same network** as the Vita |
 | **Mac agent** | the **Accessibility** permission (System Settings > Privacy & Security), given once |
-| **Wi-Fi adapter** (optional) | an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, for example [this ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) and a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off) |
+| **Controller** | the **AirVita Pad** adapter: an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, for example [this ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) and a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off) |
 | **Remote play** (optional, experimental) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
 | **Building it yourself** | [VitaSDK](https://vitasdk.org), Apple developer tools, cmake, about 2 GB free (ESP32 firmware included): `make_release.sh` installs what is missing |
 
@@ -49,7 +48,6 @@ AirVita is open source (GPL-3.0): everything that runs on the Vita and the Mac i
 | Part | Runs | Access |
 |---|---|---|
 | AirVita (`AirVita.vpk`) | Vita app | local network only: AirPlay receiver, Mac agent, Wi-Fi adapter, Sunshine (remote play) |
-| `vita_ns_controller.skprx` | Vita **kernel** plugin (taiHEN), Bluetooth controller only | the Vita's Bluetooth stack; it stays inactive on firmware other than 3.60 |
 | `airvita_remote_pad.suprx` | Vita user plugin, loaded **only** in the Moonlight apps | sends the buttons to the Wi-Fi adapter |
 | Mac agent (`airvita-agent`) | LaunchAgent, your user account | TCP 47800 / UDP 47801 on the local network; opens or quits **only** the apps of `apps.txt`, **only** for a Vita you approved; the **Accessibility** permission is used to move windows and click Control Center's Screen Mirroring |
 | Installer | Mac app | VitaShell FTP, the agent, the ESP32-S3 over USB; it downloads only the Moonlight apps you tick (from their GitHub releases) and, if you ask for it, your public IP address (api.ipify.org) |
@@ -61,11 +59,11 @@ No telemetry, no account, no data sent anywhere else. Files on the Mac: `~/Libra
 **Checking a download** — release files are built by [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) from the release's source, with a signed build provenance attestation and `SHA256SUMS.txt`:
 
 ```sh
-gh attestation verify Installer-AirVita-01.03.zip -R hide1983/air-vita   # built from this repository?
+gh attestation verify Installer-AirVita-01.05.zip -R hide1983/air-vita   # built from this repository?
 shasum -a 256 -c SHA256SUMS.txt                                      # file unchanged?
 ```
 
-Each release also links its [VirusTotal](https://www.virustotal.com) reports. A kernel plugin or an app not signed by Apple can trigger a false alarm in one or two antivirus engines.
+Each release also links its [VirusTotal](https://www.virustotal.com) reports. A Vita plugin or an app not signed by Apple can trigger a false alarm in one or two antivirus engines.
 
 | v1.01 file | VirusTotal |
 |---|---|
@@ -80,10 +78,9 @@ Each release also links its [VirusTotal](https://www.virustotal.com) reports. A 
 |---|---|
 | [`AirVita/`](AirVita/README.en.md) | the Vita application (AirPlay receiver, sound, controller, menu, Moonlight client) |
 | [`AirVita/mac-agent/`](AirVita/mac-agent) | the Mac agent (applications, full screen, starting mirroring, screen choice) |
-| [`AirVita/esp32-pad/`](AirVita/esp32-pad/README.en.md) | firmware of the Wi-Fi controller adapter (ESP32-S3) |
+| [`AirVita/esp32-pad/`](AirVita/esp32-pad/README.en.md) | firmware of the AirVita Pad adapter (ESP32-S3: controller, network card, own Wi-Fi) |
 | [`AirVita/remote-pad/`](AirVita/remote-pad) | controller plugin for the separate Moonlight application |
 | [`AirVita/installer/`](AirVita/installer/README.en.md) | the Mac installer and the script that makes the version to distribute |
-| [`vita-ns-controller/`](vita-ns-controller/README.md) | the Bluetooth controller kernel plugin (modified version, see below) |
 
 ## Quick install
 
@@ -93,7 +90,7 @@ Each release also links its [VirusTotal](https://www.virustotal.com) reports. A 
 
 ```sh
 cd AirVita/installer
-bash make_release.sh      # builds the plugin, AirVita, the agent, the ESP32-S3 firmware and the installer
+bash make_release.sh      # builds AirVita, the Moonlight plugin, the agent, the ESP32-S3 firmware and the installer
 ```
 
 Or one by one: see [`AirVita/README.en.md`](AirVita/README.en.md).
@@ -105,6 +102,6 @@ AirVita is free and open source. To support its development: [☕ buymeacoffee.c
 ## Licenses and code origin
 
 - **AirVita**: GPL-3.0 (see [`LICENSE`](LICENSE)). It contains a modified copy of the AirPlay library of [UxPlay](https://github.com/FDH2/UxPlay) (GPL-3.0) in `AirVita/uxplay_lib/`, as well as [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) and the `libgamestream` of [moonlight-embedded](https://github.com/moonlight-stream/moonlight-embedded) (GPL-3.0) in `AirVita/third_party/`.
-- **vita-ns-controller**: MIT license ([`vita-ns-controller/LICENSE`](vita-ns-controller/LICENSE)), based on [kyokuheishin/vita-ns-controller](https://github.com/kyokuheishin/vita-ns-controller). Changes: Bluetooth DualShock 4 emulation (`protocol/ds4.c`), kernel-side button reading, AirVita support, reconnection delays and timestamped log.
+- `AirVita/src/touch_map.h` (rear touch zones) comes from [kyokuheishin/vita-ns-controller](https://github.com/kyokuheishin/vita-ns-controller) (MIT license, notice in the file). Up to version 1.03, AirVita also shipped a modified copy of that Bluetooth controller kernel plugin; it was removed in 1.04, and the installer removes it from the Vita.
 
 Not affiliated with Sony or Apple. PlayStation, PS Vita and DualShock are trademarks of Sony Interactive Entertainment; AirPlay and macOS are trademarks of Apple.

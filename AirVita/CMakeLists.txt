@@ -12,27 +12,8 @@ project(airvita C)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "AirVita")
-set(VITA_TITLEID  "AIRV00001")   # must match AIRVITA_TITLE_ID in vita-ns-controller/trace.c
-set(VITA_VERSION  "01.03")
-
-# vita-ns-controller checkout (provides the kernel plugin and its user stub)
-set(VITA_NS_CONTROLLER_DIR "${CMAKE_SOURCE_DIR}/../vita-ns-controller" CACHE PATH
-    "Path to the vita-ns-controller source tree")
-set(VITA_NS_STUB "${VITA_NS_CONTROLLER_DIR}/build/libscebt_probe_stub.a" CACHE FILEPATH
-    "Kernel plugin user stub (build vita-ns-controller first)")
-if(NOT EXISTS "${VITA_NS_STUB}")
-  message(FATAL_ERROR "Missing ${VITA_NS_STUB}: build vita-ns-controller first "
-                      "(cmake -S ../vita-ns-controller -B ../vita-ns-controller/build && "
-                      "cmake --build ../vita-ns-controller/build)")
-endif()
-# Weak imports: AirVita still starts when the Bluetooth plugin is not
-# installed (controller over Wi-Fi with the AirVita Pad adapter, pad=wifi).
-get_filename_component(VITA_NS_STUB_DIR "${VITA_NS_STUB}" DIRECTORY)
-if(EXISTS "${VITA_NS_STUB_DIR}/libscebt_probe_stub_weak.a")
-  set(VITA_NS_LINK_STUB "${VITA_NS_STUB_DIR}/libscebt_probe_stub_weak.a")
-else()
-  set(VITA_NS_LINK_STUB "${VITA_NS_STUB}")
-endif()
+set(VITA_TITLEID  "AIRV00001")
+set(VITA_VERSION  "01.05")
 
 # ---------------------------------------------------------------------------
 # UxPlay AirPlay library (patched copy in uxplay_lib/) + libplist replacement
@@ -175,7 +156,6 @@ target_include_directories(${PROJECT_NAME} BEFORE PRIVATE
   ${CMAKE_SOURCE_DIR}/src
   ${CMAKE_SOURCE_DIR}/compat
   ${CMAKE_SOURCE_DIR}/uxplay_lib
-  ${VITA_NS_CONTROLLER_DIR}/protocol
 )
 target_compile_options(${PROJECT_NAME} PRIVATE -O2 -std=gnu11 -Wall)
 # room for vita-elf-create's module tables before the data segment (see sce_gap.ld)
@@ -196,7 +176,6 @@ target_link_libraries(${PROJECT_NAME}
   airplay
   vita2d
   png
-  ${VITA_NS_LINK_STUB}
   ${AIRVITA_MOONLIGHT_LIBS}
   ${AIRVITA_AUDIO_LIBS}
   crypto

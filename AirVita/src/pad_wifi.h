@@ -22,7 +22,7 @@
 int pad_wifi_init(const char *token_hex, const char *pad_ip);
 void pad_wifi_fini(void);
 
-/* once per frame (keeps the latest state for the sender thread): same arguments as vitaNsPadSubmitInput, active = 0 sends
+/* once per frame (keeps the latest state for the sender thread): Vita buttons (SCE_CTRL_*), sticks (lx | ly << 8 | rx << 16 | ry << 24), touch_map.h zones; active = 0 sends
  * a neutral state (everything released) */
 void pad_wifi_submit(uint32_t buttons, uint32_t sticks, uint8_t touch_buttons, int active);
 

@@ -10,8 +10,8 @@
  *
  * Video goes to the same hardware decoder as AirPlay (video_vita.c), the
  * Opus sound to audio_vita.c. The buttons keep going to the Mac through the
- * Bluetooth plugin or the AirVita Pad adapter (Sunshine has no virtual
- * gamepad on macOS); the touchscreen is a trackpad (mouse).
+ * AirVita Pad adapter (Sunshine has no virtual gamepad on macOS); the
+ * touchscreen is a trackpad (mouse).
  *
  * All network work happens on a worker thread: the main thread only posts
  * requests and reads the state.

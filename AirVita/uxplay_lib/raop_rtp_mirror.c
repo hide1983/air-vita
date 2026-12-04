@@ -261,6 +261,26 @@ raop_rtp_mirror_thread(void *arg)
                 break;
             }
 
+            /* AirVita: a large receive window. The Mac sends the picture over
+             * TCP and lowers its bitrate when the receiver's window fills up;
+             * the Vita's default window is small. Biggest size accepted. */
+            {
+                static const int sizes[] = { 1024 * 1024, 512 * 1024, 256 * 1024, 128 * 1024 };
+                int got = 0;
+                for (unsigned k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+                    int sz = sizes[k];
+                    if (setsockopt(stream_fd, SOL_SOCKET, SO_RCVBUF, CAST &sz, sizeof(sz)) == 0) {
+                        got = sz;
+                        break;
+                    }
+                }
+                int now = 0;
+                socklen_t nl = sizeof(now);
+                getsockopt(stream_fd, SOL_SOCKET, SO_RCVBUF, CAST &now, &nl);
+                logger_log(raop_rtp_mirror->logger, LOGGER_INFO,
+                           "raop_rtp_mirror receive window: asked %d KB, socket reports %d KB", got / 1024, now / 1024);
+            }
+
             int option = 1;
             if (setsockopt(stream_fd, SOL_SOCKET, SO_KEEPALIVE, CAST &option, sizeof(option)) < 0) {
                 int sock_err = SOCKET_GET_ERROR();
@@ -881,6 +901,16 @@ raop_rtp_mirror_init_socket(raop_rtp_mirror_t *raop_rtp_mirror, int use_ipv6)
     int dsock = netutils_init_socket(&dport, use_ipv6, 0);
     if (dsock == -1) {
         goto sockets_cleanup;
+    }
+
+    /* AirVita: the TCP window scale is chosen when the Mac connects, from the
+     * listening socket's buffer: make it large here already */
+    {
+        static const int sizes[] = { 1024 * 1024, 512 * 1024, 256 * 1024, 128 * 1024 };
+        for (unsigned k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+            int sz = sizes[k];
+            if (setsockopt(dsock, SOL_SOCKET, SO_RCVBUF, CAST &sz, sizeof(sz)) == 0) break;
+        }
     }
 
     /* Listen to the data socket if using TCP */

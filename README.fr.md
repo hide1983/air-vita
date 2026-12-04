@@ -7,7 +7,7 @@
 Homebrew PS Vita qui transforme la console en **écran AirPlay pour le Mac** (recopie d'écran avec le son) et en **manette** pour les jeux du Mac.
 
 - **Recopie d'écran** : la Vita apparaît comme un écran AirPlay (« PS Vita ») dans le Centre de contrôle du Mac. Vidéo H.264 décodée par la puce de la Vita, son AAC-ELD / ALAC. On choisit depuis la Vita l'écran du Mac recopié, ou d'en faire un écran séparé.
-- **Manette** : en Bluetooth (la Vita se présente comme une manette PS4 ou Pro Controller), ou en Wi-Fi avec l'adaptateur **AirVita Pad** (ESP32-S3 branché sur le Mac, vu comme une manette PS4 filaire).
+- **Manette** : en Wi-Fi avec l'adaptateur **AirVita Pad** (ESP32-S3 branché sur le Mac, vu comme une manette PS4 filaire). Le Bluetooth de la Vita n'est pas utilisé : il partage la seule radio 2,4 GHz de la console avec le Wi-Fi de la recopie, qui la lui prend pendant des secondes entières (manette Bluetooth retirée en 1.04). **Sans box** (1.05) : la carte a son propre Wi-Fi et sert aussi de carte réseau USB au Mac ; la recopie et la manette passent alors par elle.
 - **Pilotage du Mac depuis la Vita** (agent du Mac) : lancer la recopie, ouvrir / fermer des applications, les afficher en plein écran sur la Vita.
 - **Jeu à distance** (*expérimental*) : client Moonlight intégré à AirVita, avec Sunshine sur le Mac (à la maison ou par Internet).
 - **Installer AirVita** : application Mac qui installe tout sans connaissance technique, y compris la programmation de l'adaptateur ESP32-S3.
@@ -33,10 +33,9 @@ Testé sur PS Vita en firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) et macOS
 | Pour | Il faut |
 |---|---|
 | **PS Vita** | PS Vita (modèle 1000 ou 2000) en firmware **3.60 à 3.74** avec **HENkaku / Ensō ou h-encore**, **taiHEN** et **VitaShell** (son serveur FTP sert à l'installation) |
-| **Manette Bluetooth** | firmware **3.60** uniquement (le plugin noyau ne s'active pas sur les autres versions) ; sinon, l'adaptateur Wi-Fi |
 | **Mac** | **macOS 13 Ventura** ou plus récent, Apple Silicon ou Intel, sur le **même réseau** que la Vita |
 | **Agent du Mac** | l'accès **Accessibilité** (Réglages Système > Confidentialité et sécurité), donné une fois |
-| **Adaptateur Wi-Fi** (facultatif) | une carte **ESP32-S3 avec USB natif** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, par exemple [cette ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) et un Wi-Fi **2,4 GHz** (box Wi-Fi 7 : désactiver le 802.11be) |
+| **Manette** | l'adaptateur **AirVita Pad** : une carte **ESP32-S3 avec USB natif** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, par exemple [cette ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) et un Wi-Fi **2,4 GHz** (box Wi-Fi 7 : désactiver le 802.11be) |
 | **Jeu à distance** (facultatif, expérimental) | [Sunshine](https://github.com/LizardByte/Sunshine) sur le Mac ; hors de la maison, une box qui redirige les ports (ou UPnP) |
 | **Compiler soi-même** | [VitaSDK](https://vitasdk.org), outils de développement d'Apple, cmake, environ 2 Go libres (programme de l'ESP32 compris) : `make_release.sh` installe ce qui manque |
 
@@ -49,7 +48,6 @@ AirVita est un logiciel libre (GPL-3.0) : tout ce qui tourne sur la Vita et sur 
 | Partie | Où | Accès |
 |---|---|---|
 | AirVita (`AirVita.vpk`) | appli Vita | réseau local uniquement : récepteur AirPlay, agent du Mac, adaptateur Wi-Fi, Sunshine (jeu à distance) |
-| `vita_ns_controller.skprx` | plugin **noyau** de la Vita (taiHEN), manette Bluetooth seulement | la pile Bluetooth de la Vita ; il reste inactif sur un autre firmware que 3.60 |
 | `airvita_remote_pad.suprx` | plugin utilisateur de la Vita, chargé **seulement** dans les applis Moonlight | envoie les touches à l'adaptateur Wi-Fi |
 | Agent du Mac (`airvita-agent`) | LaunchAgent, ton compte utilisateur | TCP 47800 / UDP 47801 sur le réseau local ; ouvre ou ferme **seulement** les applis de `apps.txt`, **seulement** pour une Vita que tu as autorisée ; l'accès **Accessibilité** sert à déplacer les fenêtres et à cliquer dans Recopie de l'écran du Centre de contrôle |
 | Assistant | appli Mac | FTP de VitaShell, l'agent, l'ESP32-S3 en USB ; il ne télécharge que les applis Moonlight que tu coches (depuis leurs pages GitHub) et, si tu le demandes, ton adresse IP publique (api.ipify.org) |
@@ -61,11 +59,11 @@ Pas de télémétrie, pas de compte, aucune donnée envoyée ailleurs. Fichiers 
 **Vérifier un téléchargement** — les fichiers des versions sont compilés par [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) à partir du code de la version, avec une attestation de provenance signée et `SHA256SUMS.txt` :
 
 ```sh
-gh attestation verify Installer-AirVita-01.03.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
+gh attestation verify Installer-AirVita-01.05.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
 shasum -a 256 -c SHA256SUMS.txt                                      # fichier intact ?
 ```
 
-Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com). Un plugin noyau ou une appli non signée par Apple peut déclencher une fausse alerte chez un ou deux antivirus.
+Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com). Un plugin Vita ou une appli non signée par Apple peut déclencher une fausse alerte chez un ou deux antivirus.
 
 | Fichier v1.01 | VirusTotal |
 |---|---|
@@ -80,10 +78,9 @@ Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com)
 |---|---|
 | [`AirVita/`](AirVita/README.md) | l'application Vita (récepteur AirPlay, son, manette, menu, client Moonlight) |
 | [`AirVita/mac-agent/`](AirVita/mac-agent) | l'agent du Mac (applications, plein écran, lancement de la recopie, choix de l'écran) |
-| [`AirVita/esp32-pad/`](AirVita/esp32-pad/README.md) | micrologiciel de l'adaptateur manette Wi-Fi (ESP32-S3) |
+| [`AirVita/esp32-pad/`](AirVita/esp32-pad/README.md) | micrologiciel de l'adaptateur AirVita Pad (ESP32-S3 : manette, carte réseau, Wi-Fi propre) |
 | [`AirVita/remote-pad/`](AirVita/remote-pad) | plugin manette pour l'application Moonlight séparée |
 | [`AirVita/installer/`](AirVita/installer/README.md) | l'assistant d'installation pour Mac et le script qui fabrique la version à distribuer |
-| [`vita-ns-controller/`](vita-ns-controller/README.md) | le plugin noyau de manette Bluetooth (version modifiée, voir plus bas) |
 
 ## Installation rapide
 
@@ -93,7 +90,7 @@ Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com)
 
 ```sh
 cd AirVita/installer
-bash make_release.sh      # compile le plugin, AirVita, l'agent, le programme de l'ESP32-S3 et l'assistant
+bash make_release.sh      # compile AirVita, le plugin pour Moonlight, l'agent, le programme de l'ESP32-S3 et l'assistant
 ```
 
 Ou séparément : voir [`AirVita/README.md`](AirVita/README.md).
@@ -105,6 +102,6 @@ AirVita est gratuit et libre. Pour soutenir son développement : [☕ buymeacoff
 ## Licences et origine du code
 
 - **AirVita** : GPL-3.0 (voir [`LICENSE`](LICENSE)). Il contient une copie modifiée de la bibliothèque AirPlay d'[UxPlay](https://github.com/FDH2/UxPlay) (GPL-3.0) dans `AirVita/uxplay_lib/`, ainsi que [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) et la `libgamestream` de [moonlight-embedded](https://github.com/moonlight-stream/moonlight-embedded) (GPL-3.0) dans `AirVita/third_party/`.
-- **vita-ns-controller** : licence MIT ([`vita-ns-controller/LICENSE`](vita-ns-controller/LICENSE)), d'après [kyokuheishin/vita-ns-controller](https://github.com/kyokuheishin/vita-ns-controller). Modifications : émulation DualShock 4 Bluetooth (`protocol/ds4.c`), lecture des touches par le noyau, prise en charge d'AirVita, délais de reconnexion et journal horodaté.
+- `AirVita/src/touch_map.h` (zones du pavé arrière) vient de [kyokuheishin/vita-ns-controller](https://github.com/kyokuheishin/vita-ns-controller) (licence MIT, mention dans le fichier). Jusqu'à la version 1.03, AirVita contenait aussi une copie modifiée de ce plugin noyau de manette Bluetooth ; il a été retiré en 1.04, et l'assistant l'enlève de la Vita.
 
 Projet non affilié à Sony ni à Apple. PlayStation, PS Vita et DualShock sont des marques de Sony Interactive Entertainment ; AirPlay et macOS sont des marques d'Apple.

@@ -26,7 +26,7 @@
  *           applications to that screen (airplay_target.txt).
  *       SCREENS                      -> SCREEN <id> <main> <w> <h> <name> ...
  *                                       VITA <id|0> <mirrored screen|0>, CUR <choice>, END
- *       SCREEN <main|ext|id|auto>    -> OK <detail> | ERR <reason>
+ *       SCREEN <main|ext|sharp|id|auto> -> OK <detail> | ERR <reason>
  *           (Mac screen copied on the Vita, or ext = separate display; kept in
  *            screen.txt and applied again after each MIRROR 1; auto = let macOS choose)
  *       LANG <fr|en>                 -> OK   (language of the answers, French by default)
@@ -555,11 +555,11 @@ static int mirror(const char *vita_name, int on, char *reply, size_t reply_len, 
     return ret;
 }
 
-/* ---- which Mac screen the Vita shows (screen.txt: main | ext | <display id>) ---- */
+/* ---- which Mac screen the Vita shows (screen.txt: main | ext | sharp | <display id>) ---- */
 
 static int valid_screen_choice(const char *c)
 {
-    if (!strcmp(c, "main") || !strcmp(c, "ext")) return 1;
+    if (!strcmp(c, "main") || !strcmp(c, "ext") || !strcmp(c, "sharp")) return 1;
     if (!c[0] || strlen(c) > 10) return 0;
     for (const char *p = c; *p; p++) if (!isdigit((unsigned char) *p)) return 0;
     return strtoul(c, NULL, 10) != 0;

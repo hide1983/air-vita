@@ -4,13 +4,20 @@
 
 [☕ Soutenir le projet](https://buymeacoffee.com/hide1983)
 
-Petit adaptateur branché sur un port USB du Mac. Le Mac le voit comme une **manette PS4 filaire** (DualShock 4, Sony 054C:09CC). La Vita lui envoie ses touches par le **Wi-Fi** : plus de Bluetooth, plus de plugin manette sur la Vita, rien à installer sur le Mac.
+Petit adaptateur branché sur **une seule prise USB** du Mac. Pour le Mac, c'est à la fois :
+
+- une **manette PS4 filaire** (DualShock 4, Sony 054C:09CC) : la Vita lui envoie ses touches par le Wi-Fi ;
+- une **carte réseau** : la carte a son **propre Wi-Fi**. En déplacement, sans box, la Vita s'y connecte et la recopie AirPlay passe aussi par la carte.
 
 ```
-Vita --Wi-Fi--> ESP32-S3 --USB--> Mac (manette PS4 filaire)
+            ┌── carte réseau USB ──┐               ┌─ image et son AirPlay ─┐
+Mac ── USB ─┤                      ├── ESP32-S3 ── Wi-Fi de la carte ── Vita
+            └── manette PS4 ───────┘               └─ touches de la Vita ───┘
 ```
 
-L'ESP32-S3 se connecte à ta box comme n'importe quel appareil : la Vita garde la recopie AirPlay du Mac en même temps.
+À la maison, la carte rejoint **aussi** ta box (les deux en même temps) : la Vita peut rester sur la box comme avant, la manette marche des deux côtés. Dans AirVita, la barre Wi-Fi sous le titre fait passer la Vita d'un réseau à l'autre.
+
+Pas de Bluetooth, pas de plugin sur la Vita, rien à installer sur le Mac.
 
 ## Matériel
 
@@ -18,60 +25,79 @@ Une carte **ESP32-S3** avec USB natif : ESP32-S3-DevKitC-1, Waveshare ESP32-S3-Z
 
 Carte testée : **ESP32-S3 Mini** (une seule prise USB-C, DEL RGB sur GPIO 21), [disponible ici](https://amzn.eu/d/0eFrbOGb).
 
-Sur la DevKitC-1, il y a deux prises USB-C :
-- **UART** : pour téléverser le programme et voir ses messages ;
-- **USB** : la prise « manette », à brancher au Mac.
+## Installation avec l'assistant
 
-## Installation avec l'assistant (le plus simple)
+L'assistant **Installer AirVita** (étape « Adaptateur AirVita Pad ») programme la carte :
 
-L'assistant **Installer AirVita** (étape « Manette Wi-Fi ») programme la carte tout seul :
+1. Maintiens **BOOT** en branchant la carte au Mac, puis relâche (DevKitC à deux prises : prise **UART**, sans BOOT).
+2. Wi-Fi de la **box** (2,4 GHz, facultatif) et Wi-Fi **de la carte** (nom et mot de passe, proposés par l'assistant), puis **Programmer l'adaptateur**.
+3. Débranche la carte et rebranche-la par sa prise **USB**, sans BOOT.
+4. Sur la Vita, ajoute une fois le Wi-Fi de la carte (Paramètres > Réseau > Paramètres Wi-Fi).
 
-1. Branche la prise **UART** de la carte au Mac (carte à une seule prise : maintiens **BOOT** en la branchant).
-2. Choisis le port, tape le nom et le mot de passe du Wi-Fi (2,4 GHz), clique **Programmer l'adaptateur**.
-3. Branche ensuite la prise **USB** au Mac. L'assistant règle aussi la Vita sur `pad=wifi` si elle est joignable.
+Les réglages Wi-Fi sont écrits dans un secteur à part (`avcfg`, à 0x290000) : **Changer seulement les réglages Wi-Fi** les modifie sans reprogrammer la carte ni réassocier la Vita.
 
-Le Wi-Fi est écrit dans un petit secteur à part (`avcfg`, à 0x290000, voir `partitions.csv`) : pour changer de box, **Changer seulement le Wi-Fi** suffit, sans reprogrammer ni réassocier la Vita. L'assistant contient le programme compilé et `esptool` (ajoutés par `make_release.sh`, qui télécharge `arduino-cli` et le support ESP32 si besoin ; `PAD_FIRMWARE=OFF` pour s'en passer).
+**Partage Internet du Mac : laisse-le désactivé pour cette carte.** C'est la carte qui distribue les adresses sur son réseau :
 
-## Installation à la main (Arduino IDE)
+| Appareil | Adresse |
+|---|---|
+| Mac (carte réseau USB) | 192.168.77.1 (sans passerelle : Internet reste sur son Wi-Fi) |
+| Vita sur le Wi-Fi de la carte | 192.168.77.10 et suivantes |
+| la carte elle-même | 192.168.77.254 |
 
-1. Installe **Arduino IDE 2**, puis dans *Outils > Carte > Gestionnaire de cartes*, installe **esp32 par Espressif Systems** (version 3.x). S'il n'apparaît pas, ajoute dans *Réglages > URL de gestionnaire de cartes supplémentaires* : `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
-2. Ouvre `airvita_pad/airvita_pad.ino`.
-3. Dans l'onglet `config.h`, mets le **nom et le mot de passe de ton Wi-Fi** (réseau 2,4 GHz, le même que la Vita). Ils servent tant que l'assistant n'a pas écrit de Wi-Fi dans la carte. Le fichier `partitions.csv` du dossier est pris automatiquement.
-4. Menu *Outils* :
-   - Carte : **ESP32S3 Dev Module** (ou le modèle exact de ta carte)
-   - USB Mode : **USB-OTG (TinyUSB)**
-   - USB CDC On Boot : **Disabled**
-5. Branche la prise **UART** au Mac, choisis son port, clique **Téléverser**.
-   - Carte avec une seule prise USB (XIAO…) : maintiens **BOOT**, branche la carte, relâche BOOT, choisis le port, téléverse, puis appuie sur **RESET**. Pour la reprogrammer plus tard, refais la même manœuvre.
-6. Branche la prise **USB** (native) au Mac. Le Mac doit voir une « Wireless Controller » (Réglages Système > Manettes de jeu, ou Informations système > USB).
+## Programme (ESP-IDF)
 
-## Sur la Vita
+Le code est dans `adapter/` (ESP-IDF 5.3, TinyUSB) :
 
-Dans `ux0:data/AirVita/config.txt` :
+| Fichier | Rôle |
+|---|---|
+| `airvita_pad.c` | USB (manette + carte réseau NCM), pont Ethernet USB ↔ Wi-Fi, point d'accès |
+| `sta.c` | connexion à la box, réglages `avcfg` |
+| `dhcp_server.c` | adresses du réseau de la carte |
+| `pad.c` | protocole de la manette (UDP 47820/47821), rapports DualShock 4 |
+| `netlog.c` | journal envoyé au Mac (UDP 47822) |
+| `status.c` | voyant, ligne `AVPAD-STATUS` |
+
+`adapter/prebuilt/airvita_pad.bin` est l'image complète (à écrire à 0x0), utilisée par `make_release.sh` quand ESP-IDF n'est pas installé. Pour la recompiler :
 
 ```
-pad=wifi
+. ~/esp/esp-idf/export.sh        # ESP-IDF 5.3.x
+cd AirVita/esp32-pad/adapter && idf.py build
 ```
 
-(`pad=bt` pour revenir au Bluetooth.) Le menu d'AirVita affiche l'état de l'adaptateur dans la tuile **ADAPTATEUR WI-FI** ; la toucher relance la recherche. Si la recherche échoue sur ton réseau, donne l'adresse de la carte : `pad_ip=192.168.x.x` (visible dans l'interface de ta box, nom `airvita-pad`).
+Le dossier `airvita_pad/` contient l'ancien programme Arduino (box seulement, sans carte réseau ni Wi-Fi propre), gardé pour référence.
 
-Le plugin Bluetooth n'est plus nécessaire dans ce mode (tu peux le laisser installé).
+## Journal de la carte
 
-## Voyant de la carte (si elle a une LED RGB : GPIO 48, 38 ou 21)
+La carte n'a pas de port série à côté de la manette et de la carte réseau : son journal arrive au Mac par le réseau USB (diffusion UDP, port 47822). Dans l'assistant : **Journal de la carte**. À la main :
+
+```
+nc -ukl 47822
+```
+
+Toutes les 3 s, une ligne `AVPAD-STATUS` résume l'état : box, Wi-Fi de la carte et appareils connectés, USB, Vita (`via=box` ou `via=own`). Toutes les 2 s, le débit dans chaque sens, les paquets perdus et les stations. Sur une DevKitC, le même journal sort aussi par la prise UART (115200 bauds).
+
+## Voyant de la carte (DEL RGB : GPIO 21, 48 ou 38)
 
 | Couleur | Signification |
 |---|---|
-| rouge clignotant lent | Wi-Fi introuvable : nom erroné, réseau en 5 GHz seulement, ou trop loin |
-| rouge clignotant rapide | mot de passe Wi-Fi refusé |
-| rouge fixe | pas (encore) connectée au Wi-Fi ; au bout de 20 s, la carte réessaie avec une puissance d'émission réduite (utile pour les petites cartes comme l'ESP32-S3-Zero) |
-| violet | Wi-Fi OK, mais pas reconnue par le Mac (prise USB native ?) |
-| bleu | prête, en attente de la Vita |
 | vert | la Vita envoie ses touches |
+| bleu | prête |
+| violet | pas reconnue par le Mac (prise USB ?) |
+| rouge clignotant lent | box introuvable : nom erroné, réseau en 5 GHz seulement, ou trop loin |
+| rouge clignotant rapide | mot de passe de la box refusé |
 
-## Si la carte ne se connecte pas au Wi-Fi
+Le rouge ne s'affiche pas quand un appareil est connecté au Wi-Fi de la carte. Pour ne pas faire sauter l'image, la carte arrête aussi de chercher la box tant qu'une Vita est sur son Wi-Fi.
 
-- **Rouge clignotant rapide alors que le mot de passe est bon, avec une box Wi-Fi 7 (Freebox Ultra…)** : dans l'interface de la box, désactiver le Wi-Fi 7 (802.11be). Vérifié avec une Freebox Ultra. Autre solution : un réseau 2,4 GHz à part, en WPA2 – AES.
+## Si la carte ne rejoint pas la box
+
+- **Rouge clignotant rapide alors que le mot de passe est bon, avec une box Wi-Fi 7 (Freebox Ultra…)** : désactiver le Wi-Fi 7 (802.11be) dans l'interface de la box.
 - **Rouge clignotant lent** : nom du Wi-Fi erroné, ou réseau seulement en 5 GHz.
+
+Le Wi-Fi de la carte suit le canal de la box quand elle y est connectée.
+
+## Qualité d'image sans box
+
+Le débit dépend du Mac. Si l'image est pixelisée, le bouton **« Net · 30 »** d'AirVita demande 30 images/s au Mac : deux fois plus de données par image, au prix d'un peu de retard ; **« Réactif · 60 »** pour les jeux rapides.
 
 ## Correspondance des touches
 
@@ -89,10 +115,4 @@ Les options L↔ZL / R↔ZR du menu échangent L1↔L2 / R1↔R2.
 
 ## Sécurité
 
-L'adaptateur retient la **première Vita** qui lui parle et ignore les autres. Pour l'associer à une autre Vita : maintiens **BOOT** 3 secondes (carte alimentée).
-
-## Dépannage
-
-Les messages de la carte s'affichent dans *Outils > Moniteur série* (115200 bauds, prise UART) : connexion Wi-Fi, recherches de la Vita, demandes du Mac (`feature 0x..`), compteurs de paquets.
-
-Une touche maintenue reste appuyée : la Vita envoie son état 100 fois par seconde, et la carte ne relâche tout qu'après 900 ms sans message (`PAD_FAILSAFE_MS` dans `config.h`). La ligne `AVPAD-STATUS` donne `gaps` (silences de plus de 100 ms) et `maxgap` (le plus long, en ms) : si `maxgap` dépasse 900, le Wi-Fi est trop chargé (rapproche la Vita de la box, ou baisse la qualité de la recopie).
+L'adaptateur retient la **première Vita** qui lui parle et ignore les autres. Pour l'associer à une autre Vita : maintiens **BOOT** 3 secondes (carte branchée normalement). Son Wi-Fi est protégé en WPA2 par le mot de passe choisi dans l'assistant.

@@ -20,7 +20,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O2 -std=gnu11")
 
 add_executable(airvita_remote_pad main.c)
 target_include_directories(airvita_remote_pad PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../../vita-ns-controller/protocol)
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src)   # touch_map.h
 target_link_options(airvita_remote_pad PRIVATE -nostdlib)
 target_link_libraries(airvita_remote_pad
   gcc

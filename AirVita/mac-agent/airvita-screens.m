@@ -12,7 +12,11 @@
  *       SCREEN <id> <main 0|1> <width> <height> <name>   (Mac screens, not the Vita)
  *       VITA <vita display id|0> <screen it mirrors|0>
  *       OK
- *   airvita-agent --screen <vita name> <main|ext|id> <seconds to wait for the Vita>
+ *   airvita-agent --screen <vita name> <main|ext|sharp|id> <seconds to wait for the Vita>
+ *       sharp: the other way round, the Mac's main screen copies the Vita, set
+ *       to its best size (up to the 1280x720 the Vita decodes): the Mac draws
+ *       its desktop for the Vita, nothing is shrunk twice, the picture is
+ *       sharp on the Vita (and coarse on the Mac meanwhile)
  *       "# ..." lines, then "OK <detail>" or "ERR <reason>"
  *       exit status 4: the Vita display is not there (mirroring not started)
  *
@@ -20,6 +24,7 @@
  */
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -137,12 +142,42 @@ int airvita_screens_main(const char *hint)
     }
 }
 
+/* the Vita display's mode for "sharp": the largest one the Vita decodes
+ * (1280x720 at most), drawn 1:1 (no HiDPI), closest to the Vita's 16:9-ish
+ * shape. Lists the modes in the log. */
+static CGDisplayModeRef best_vita_mode(CGDirectDisplayID vita)
+{
+    NSDictionary *opts = @{ (__bridge NSString *) kCGDisplayShowDuplicateLowResolutionModes: @YES };
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(vita, (__bridge CFDictionaryRef) opts);
+    if (!modes) return NULL;
+    CGDisplayModeRef best = NULL;
+    double best_score = -1;
+    for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) {
+        CGDisplayModeRef m = (CGDisplayModeRef) CFArrayGetValueAtIndex(modes, i);
+        size_t w = CGDisplayModeGetWidth(m), h = CGDisplayModeGetHeight(m);
+        size_t pw = CGDisplayModeGetPixelWidth(m), ph = CGDisplayModeGetPixelHeight(m);
+        printf("# Vita mode %zux%zu (pixels %zux%zu)%s\n", w, h, pw, ph,
+               CGDisplayModeIsUsableForDesktopGUI(m) ? "" : " (not for the desktop)");
+        if (!CGDisplayModeIsUsableForDesktopGUI(m) || pw > 1280 || ph > 720) continue;
+        double aspect = (double) pw / (double) ph;
+        double score = (double) pw * ph * (pw == w ? 1.0 : 0.8) / (1.0 + 4.0 * fabs(aspect - 960.0 / 544.0));
+        if (score > best_score) {
+            best_score = score;
+            best = m;
+        }
+    }
+    if (best) CGDisplayModeRetain(best);
+    CFRelease(modes);
+    return best;
+}
+
 int airvita_screen_main(const char *hint, const char *choice, int wait_s)
 {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
         int separate = !strcmp(choice, "ext");
-        int want_main = !strcmp(choice, "main");
+        int sharp = !strcmp(choice, "sharp");
+        int want_main = !strcmp(choice, "main") || sharp;
         CGDirectDisplayID wanted = separate || want_main ? 0 : (CGDirectDisplayID) strtoul(choice, NULL, 10);
         if (!separate && !want_main && !wanted) {
             printf(TR("ERR choix d'écran invalide : %s\n", "ERR invalid screen choice: %s\n"), choice);
@@ -182,7 +217,14 @@ int airvita_screen_main(const char *hint, const char *choice, int wait_s)
 
         NSString *vname = display_name(vita);
         printf("# Vita = screen %u \"%s\", now mirroring: %u\n", vita, vname.UTF8String, mirror);
-        if (separate ? mirror == 0 : mirror == wanted) {
+        int already = separate ? mirror == 0
+                    : sharp ? CGDisplayMirrorsDisplay(wanted) == vita
+                    : mirror == wanted && CGDisplayMirrorsDisplay(wanted) != vita;
+        if (already && sharp) {
+            printf(TR("OK déjà en netteté maximale\n", "OK already at maximum sharpness\n"));
+            return 0;
+        }
+        if (already) {
             printf(TR("OK déjà %s\n", "OK already %s\n"), separate ? TR("en écran séparé", "a separate display")
                    : [NSString stringWithFormat:(airvita_lang_en() ? @"on \"%@\"" : @"sur « %@ »"), display_name(wanted)].UTF8String);
             return 0;
@@ -200,13 +242,27 @@ int airvita_screen_main(const char *hint, const char *choice, int wait_s)
         for (uint32_t i = 0; i < n; i++)
             if (ids[i] != vita && CGDisplayMirrorsDisplay(ids[i]) == vita)
                 CGConfigureDisplayMirrorOfDisplay(cfg, ids[i], kCGNullDirectDisplay);
-        e = CGConfigureDisplayMirrorOfDisplay(cfg, vita, separate ? kCGNullDirectDisplay : wanted);
+        CGDisplayModeRef mode = NULL;
+        if (sharp) {
+            /* the Mac's screen copies the Vita: the desktop is drawn at the Vita's size */
+            CGConfigureDisplayMirrorOfDisplay(cfg, vita, kCGNullDirectDisplay);
+            e = CGConfigureDisplayMirrorOfDisplay(cfg, wanted, vita);
+            mode = e == kCGErrorSuccess ? best_vita_mode(vita) : NULL;
+            if (mode) {
+                printf("# Vita set to %zux%zu\n", CGDisplayModeGetPixelWidth(mode), CGDisplayModeGetPixelHeight(mode));
+                CGConfigureDisplayWithDisplayMode(cfg, vita, mode, NULL);
+            }
+        } else {
+            e = CGConfigureDisplayMirrorOfDisplay(cfg, vita, separate ? kCGNullDirectDisplay : wanted);
+        }
         if (e != kCGErrorSuccess) {
+            if (mode) CGDisplayModeRelease(mode);
             CGCancelDisplayConfiguration(cfg);
             printf(TR("ERR recopie refusée par macOS (%d)\n", "ERR mirroring refused by macOS (%d)\n"), e);
             return 5;
         }
         e = CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
+        if (mode) CGDisplayModeRelease(mode);
         if (e != kCGErrorSuccess) {
             printf(TR("ERR macOS n'a pas appliqué le réglage (%d)\n", "ERR macOS did not apply the setting (%d)\n"), e);
             return 5;
@@ -217,7 +273,13 @@ int airvita_screen_main(const char *hint, const char *choice, int wait_s)
         CGDirectDisplayID now_mirror = 0;
         CGDirectDisplayID now = airvita_vita_display(hint, &now_mirror);
         printf("# after: Vita = %u, mirroring: %u\n", now, now_mirror);
-        if (separate) printf(TR("OK la Vita est un écran séparé\n", "OK the Vita is a separate display\n"));
+        if (sharp) {
+            CGDisplayModeRef now_mode = CGDisplayCopyDisplayMode(now ? now : vita);
+            size_t pw = now_mode ? CGDisplayModeGetPixelWidth(now_mode) : 0, ph = now_mode ? CGDisplayModeGetPixelHeight(now_mode) : 0;
+            if (now_mode) CGDisplayModeRelease(now_mode);
+            printf(TR("OK netteté maximale : « %s » recopie la Vita (%zux%zu)\n",
+                      "OK maximum sharpness: \"%s\" copies the Vita (%zux%zu)\n"), display_name(wanted).UTF8String, pw, ph);
+        } else if (separate) printf(TR("OK la Vita est un écran séparé\n", "OK the Vita is a separate display\n"));
         else printf(TR("OK la Vita recopie « %s »\n", "OK the Vita mirrors \"%s\"\n"), display_name(wanted).UTF8String);
         return 0;
     }

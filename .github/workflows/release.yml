@@ -25,25 +25,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: ESP-IDF 5.3.2 (to build the adapter firmware from source)
+        run: |
+          git clone --depth 1 --branch v5.3.2 --recursive --shallow-submodules \
+              https://github.com/espressif/esp-idf.git "$HOME/esp-idf"
+          "$HOME/esp-idf/install.sh" esp32s3
+
       - name: Build everything (make_release.sh)
         env:
           VITASDK: /usr/local/vitasdk
           DEPS_YES: '1'           # install VitaSDK and its packages without asking
           AIRVITA_LANG: en
-        run: bash AirVita/installer/make_release.sh
+        run: |
+          . "$HOME/esp-idf/export.sh" >/dev/null   # IDF_PATH: the firmware is built, not taken prebuilt
+          bash AirVita/installer/make_release.sh
 
       - name: Collect the files and their checksums
         run: |
           mkdir -p release
           cp AirVita/installer/dist/Installer-AirVita-*.zip release/
           cp AirVita/build/airvita.vpk release/AirVita.vpk
-          cp vita-ns-controller/build/vita_ns_controller.skprx release/
           cp AirVita/remote-pad/build/airvita_remote_pad.suprx release/
           # unstripped ELFs of this exact build: needed to read a Vita crash
           # dump (ux0:data/psp2core-*.psp2dmp, error C2-12828-1) with vita-parse-core
           mkdir -p debug
           cp AirVita/build/airvita debug/airvita.elf
-          cp vita-ns-controller/build/scebt_probe debug/vita_ns_controller.elf
           cp AirVita/remote-pad/build/airvita_remote_pad debug/airvita_remote_pad.elf
           (cd debug && zip -q -X ../release/AirVita-debug-symbols.zip *.elf)
           cd release
@@ -56,7 +62,6 @@ jobs:
           subject-path: |
             release/*.zip
             release/*.vpk
-            release/*.skprx
             release/*.suprx
 
       - uses: actions/upload-artifact@v4

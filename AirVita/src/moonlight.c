@@ -68,7 +68,7 @@ void ml_controller(uint32_t b, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry, u
 #define VB_CROSS    0x00004000
 #define VB_SQUARE   0x00008000
 
-#define REAR_ZL 0x01   /* same bits as vita-ns-controller's touch map */
+#define REAR_ZL 0x01   /* same bits as touch_map.h */
 #define REAR_ZR 0x02
 #define REAR_L3 0x04
 #define REAR_R3 0x08

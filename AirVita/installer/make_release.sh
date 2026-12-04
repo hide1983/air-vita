@@ -5,11 +5,10 @@
 #   cd ~/airplayvita/AirVita/installer && bash make_release.sh
 #
 # Options (variables d'environnement) :
-#   DS4=ON|OFF            plugin : manette PS4 (ON) ou Pro Controller (OFF)   [ON]
-#   KERNEL_INPUT=ON|OFF   plugin : manette utilisable hors d'AirVita          [ON]
 #   VITASDK=...           emplacement de VitaSDK                              [/usr/local/vitasdk]
-#   PAD_FIRMWARE=ON|OFF   programme de l'adaptateur ESP32-S3 (arduino-cli,
-#                         téléchargé au besoin, ~1 Go la première fois)      [ON]
+#   PAD_FIRMWARE=ON|OFF   programme de l'adaptateur ESP32-S3 : compilé avec
+#                         ESP-IDF 5.3 si IDF_PATH est défini, sinon l'image
+#                         précompilée du dépôt (esp32-pad/adapter/prebuilt) [ON]
 #   AIRVITA_LANG=fr|en    langue des messages / language of the messages      [macOS]
 #   DEPS=ON|OFF           étape 0 : vérifier et installer ce qui manque (VitaSDK,
 #                         paquets vdpm, cmake, outils d'Apple)                [ON]
@@ -28,7 +27,6 @@ t() { if [ "$AIRVITA_LANG" = en ]; then printf '%s' "$2"; else printf '%s' "$1";
 HERE="$(cd "$(dirname "$0")" && pwd)"
 AIRVITA="$(cd "$HERE/.." && pwd)"
 ROOT="$(cd "$AIRVITA/.." && pwd)"
-PLUGIN_DIR="$ROOT/vita-ns-controller"
 OUT="$HERE/dist"
 APP="$OUT/Installer AirVita.app"
 WORK="$OUT/work"
@@ -51,7 +49,7 @@ ask_yes() {   # ask_yes "question" : yes by default, no when nobody can answer (
     case "$a" in [nN]*) return 1;; *) return 0;; esac
 }
 
-# ---- 0/7: everything the build needs, installed when possible ----
+# ---- 0/6: everything the build needs, installed when possible ----
 apple_tools() {
     /usr/bin/xcrun --find clang >/dev/null 2>&1 && /usr/bin/xcrun --find swiftc >/dev/null 2>&1 && return 0
     if [ "${DEPS:-ON}" != OFF ]; then
@@ -166,7 +164,7 @@ EOF_PKG
     fi
 }
 
-step "0/7 $(t "Dépendances" "Dependencies")$([ "${DEPS:-ON}" = OFF ] && t " (vérification seulement, DEPS=OFF)" " (check only, DEPS=OFF)")"
+step "0/6 $(t "Dépendances" "Dependencies")$([ "${DEPS:-ON}" = OFF ] && t " (vérification seulement, DEPS=OFF)" " (check only, DEPS=OFF)")"
 apple_tools
 need_cmake
 install_vitasdk
@@ -175,72 +173,59 @@ vita_packages
 rm -rf "$WORK" "$APP"
 mkdir -p "$WORK" "$OUT"
 
-step "1/7 $(t "Plugin manette" "Controller plugin") (DS4=${DS4:-ON}, KERNEL_INPUT=${KERNEL_INPUT:-ON})"
-cmake -S "$PLUGIN_DIR" -B "$PLUGIN_DIR/build" -DCMAKE_MAKE_PROGRAM="$MAKE" \
-      -DVITA_NS_DS4="${DS4:-ON}" -DVITA_NS_KERNEL_INPUT="${KERNEL_INPUT:-ON}"
-cmake --build "$PLUGIN_DIR/build"
-[ -f "$PLUGIN_DIR/build/vita_ns_controller.skprx" ] || fail "$(t "vita_ns_controller.skprx non produit" "vita_ns_controller.skprx not built")"
-
-step "2/7 AirVita (PS Vita)"
+step "1/6 AirVita (PS Vita)"
 cmake -S "$AIRVITA" -B "$AIRVITA/build" -DCMAKE_MAKE_PROGRAM="$MAKE"
 cmake --build "$AIRVITA/build"
 VPK="$(ls -t "$AIRVITA"/build/*.vpk 2>/dev/null | head -1)"
 [ -n "$VPK" ] || fail "$(t "VPK d'AirVita non produit" "AirVita VPK not built")"
 
-step "3/7 $(t "Plugin manette pour Moonlight (jeu à distance)" "Controller plugin for Moonlight (remote play)")"
+step "2/6 $(t "Plugin manette pour Moonlight (jeu à distance)" "Controller plugin for Moonlight (remote play)")"
 cmake -S "$AIRVITA/remote-pad" -B "$AIRVITA/remote-pad/build" -DCMAKE_MAKE_PROGRAM="$MAKE"
 cmake --build "$AIRVITA/remote-pad/build"
 [ -f "$AIRVITA/remote-pad/build/airvita_remote_pad.suprx" ] || fail "$(t "airvita_remote_pad.suprx non produit" "airvita_remote_pad.suprx not built")"
 
-step "4/7 $(t "Programme de l'adaptateur AirVita Pad (ESP32-S3)" "AirVita Pad adapter firmware (ESP32-S3)")"
+step "3/6 $(t "Programme de l'adaptateur AirVita Pad (ESP32-S3)" "AirVita Pad adapter firmware (ESP32-S3)")"
 PAD_BIN=""
 ESPTOOL_DIR=""
+ESPTOOL_VERSION=v4.8.1
 build_pad_firmware() {
-    local sketch="$AIRVITA/esp32-pad/airvita_pad"
-    local fqbn="esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=default,FlashSize=4M"
-    local url="https://espressif.github.io/arduino-esp32/package_esp32_index.json"
-    local cli
-    cli="$(command -v arduino-cli || true)"
-    if [ -z "$cli" ]; then
-        local tools="$HERE/.tools"
-        cli="$tools/arduino-cli"
-        if [ ! -x "$cli" ]; then
+    local adapter="$AIRVITA/esp32-pad/adapter"
+    mkdir -p "$WORK/pad"
+
+    # the firmware: ESP-IDF when it is installed (IDF_PATH), else the image
+    # built from the same source and kept in the repository
+    if [ -n "${IDF_PATH:-}" ] && [ -f "$IDF_PATH/tools/idf.py" ]; then
+        t "Compilation avec ESP-IDF ($IDF_PATH)..." "Building with ESP-IDF ($IDF_PATH)..."; echo
+        ( cd "$adapter" && python3 "$IDF_PATH/tools/idf.py" -B "$WORK/pad/build" build ) || return 1
+        ( cd "$WORK/pad/build" && python3 -m esptool --chip esp32s3 merge_bin -o "$WORK/pad/airvita_pad.bin" \
+            --flash_mode dio --flash_freq 80m --flash_size 4MB @flash_args ) || return 1
+        PAD_BIN="$WORK/pad/airvita_pad.bin"
+    else
+        PAD_BIN="$adapter/prebuilt/airvita_pad.bin"
+        [ -f "$PAD_BIN" ] || { t "image précompilée introuvable : $PAD_BIN" "prebuilt image not found: $PAD_BIN"; echo; return 1; }
+        t "Image précompilée : $PAD_BIN (IDF_PATH non défini)" "Prebuilt image: $PAD_BIN (IDF_PATH not set)"; echo
+    fi
+
+    # esptool (standalone, no Python needed), shipped in the app to program
+    # the board: the one of an Arduino ESP32 install if there is one, else
+    # Espressif's release
+    local tool
+    tool="$(find "$HOME/Library/Arduino15/packages/esp32/tools/esptool_py" -maxdepth 3 -type f -name esptool 2>/dev/null | sort | tail -1)"
+    if [ -z "$tool" ]; then
+        local tools="$HERE/.tools/esptool-$ESPTOOL_VERSION"
+        tool="$(find "$tools" -type f -name esptool 2>/dev/null | head -1)"
+        if [ -z "$tool" ]; then
+            t "Téléchargement d'esptool $ESPTOOL_VERSION..." "Downloading esptool $ESPTOOL_VERSION..."; echo
             mkdir -p "$tools"
-            local arch=macOS_64bit
-            [ "$(uname -m)" = arm64 ] && arch=macOS_ARM64
-            t "Téléchargement d'arduino-cli ($arch)..." "Downloading arduino-cli ($arch)..."; echo
-            curl -fsSL "https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_${arch}.tar.gz" \
-                | tar xz -C "$tools" arduino-cli \
-            || curl -fsSL "https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_macOS_64bit.tar.gz" \
-                | tar xz -C "$tools" arduino-cli \
-            || return 1
+            curl -fsSL -o "$tools/esptool.zip" \
+                "https://github.com/espressif/esptool/releases/download/$ESPTOOL_VERSION/esptool-$ESPTOOL_VERSION-macos.zip" || return 1
+            (cd "$tools" && unzip -q -o esptool.zip && rm -f esptool.zip) || return 1
+            tool="$(find "$tools" -type f -name esptool | head -1)"
         fi
     fi
-    "$cli" core update-index --additional-urls "$url" || return 1
-    if ! "$cli" core list --additional-urls "$url" | grep -q '^esp32:esp32 '; then
-        t "Installation du support ESP32 d'Arduino (une seule fois, quelques minutes)..." "Installing Arduino ESP32 support (only once, a few minutes)..."; echo
-        "$cli" core install esp32:esp32 --additional-urls "$url" || return 1
-    fi
-    "$cli" compile --fqbn "$fqbn" --additional-urls "$url" --output-dir "$WORK/pad" "$sketch" || return 1
-
-    # esptool from the ESP32 package, shipped in the app to program the board
-    local data
-    data="$("$cli" config get directories.data 2>/dev/null || echo "$HOME/Library/Arduino15")"
-    local tool
-    tool="$(find "$data/packages/esp32/tools/esptool_py" -maxdepth 3 -type f -name esptool 2>/dev/null | sort | tail -1)"
-    [ -n "$tool" ] || { t "esptool introuvable dans $data" "esptool not found in $data"; echo; return 1; }
+    [ -n "$tool" ] || { t "esptool introuvable" "esptool not found"; echo; return 1; }
+    chmod +x "$tool" 2>/dev/null || true
     ESPTOOL_DIR="$(dirname "$tool")"
-
-    PAD_BIN="$WORK/pad/airvita_pad.ino.merged.bin"
-    if [ ! -f "$PAD_BIN" ]; then
-        # older cores: put the pieces together ourselves
-        local boot_app0
-        boot_app0="$(find "$data/packages/esp32/hardware/esp32" -path '*tools/partitions/boot_app0.bin' | sort | tail -1)"
-        "$tool" --chip esp32s3 merge_bin -o "$WORK/pad/merged.bin" --flash_mode dio --flash_size 4MB \
-            0x0 "$WORK/pad/airvita_pad.ino.bootloader.bin" 0x8000 "$WORK/pad/airvita_pad.ino.partitions.bin" \
-            0xe000 "$boot_app0" 0x10000 "$WORK/pad/airvita_pad.ino.bin" || return 1
-        PAD_BIN="$WORK/pad/merged.bin"
-    fi
 }
 if [ "${PAD_FIRMWARE:-ON}" = ON ]; then
     if ! build_pad_firmware; then
@@ -251,13 +236,13 @@ else
     t "(ignoré : PAD_FIRMWARE=OFF)" "(skipped: PAD_FIRMWARE=OFF)"; echo
 fi
 
-step "5/7 $(t "Agent du Mac" "Mac agent") (Intel + Apple Silicon)"
+step "4/6 $(t "Agent du Mac" "Mac agent") (Intel + Apple Silicon)"
 /usr/bin/xcrun clang -O2 -Wall -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 \
     -o "$WORK/airvita-agent" \
     "$AIRVITA/mac-agent/airvita-agent.c" "$AIRVITA/mac-agent/airvita-window.m" "$AIRVITA/mac-agent/airvita-mirror.m" "$AIRVITA/mac-agent/airvita-screens.m" \
     -framework AppKit -framework ApplicationServices
 
-step "6/7 $(t "Assistant d'installation" "Installer")"
+step "5/6 $(t "Assistant d'installation" "Installer")"
 SWIFT_SRC="$HERE/AirVitaInstaller.swift"
 /usr/bin/xcrun swiftc -O -parse-as-library -target arm64-apple-macos13.0 "$SWIFT_SRC" -o "$WORK/installer-arm64"
 if /usr/bin/xcrun swiftc -O -parse-as-library -target x86_64-apple-macos13.0 "$SWIFT_SRC" -o "$WORK/installer-x86_64" 2>/dev/null; then
@@ -267,11 +252,10 @@ else
     cp "$WORK/installer-arm64" "$WORK/installer"
 fi
 
-step "7/7 Application"
+step "6/6 Application"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$WORK/installer" "$APP/Contents/MacOS/Installer AirVita"
 cp "$VPK" "$APP/Contents/Resources/AirVita.vpk"
-cp "$PLUGIN_DIR/build/vita_ns_controller.skprx" "$APP/Contents/Resources/"
 cp "$WORK/airvita-agent" "$APP/Contents/Resources/"
 cp "$AIRVITA/remote-pad/build/airvita_remote_pad.suprx" "$APP/Contents/Resources/"
 if [ -n "$PAD_BIN" ]; then

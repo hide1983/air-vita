@@ -3,7 +3,6 @@
 //
 // Tout ce qu'il faut est dans l'application (Contents/Resources) :
 //   AirVita.vpk                  l'application Vita
-//   vita_ns_controller.skprx     le plugin manette Bluetooth
 //   airvita-agent                l'agent du Mac
 //   airvita_remote_pad.suprx     le plugin manette pour Moonlight (jeu à distance)
 //   airvita_pad.bin, esptool/    le programme de l'adaptateur ESP32-S3 et l'outil qui l'écrit
@@ -11,8 +10,9 @@
 //
 // Côté Vita, on passe par le serveur FTP de VitaShell (bouton SELECT,
 // port 1337) : envoi des fichiers avec curl, installation du VPK avec la
-// commande FTP « PROM » de VitaShell, ajout du plugin dans la configuration
-// de taiHEN (une copie de sauvegarde est gardée).
+// commande FTP « PROM » de VitaShell. La manette passe par l'adaptateur
+// ESP32-S3 (Wi-Fi) : l'ancien plugin manette Bluetooth, s'il est là, est
+// retiré de la configuration de taiHEN (une copie de sauvegarde est gardée).
 //
 // Copyright (c) 2026 AirVita contributors. GPL-3.0-or-later.
 
@@ -438,24 +438,19 @@ enum VitaScanner {
 // MARK: - taiHEN configuration
 
 enum TaiConfig {
-    static let pluginName = "vita_ns_controller.skprx"
-    static let pluginLine = "ur0:tai/vita_ns_controller.skprx"
+    /// Bluetooth controller plugin of AirVita 1.03 and earlier (kernel)
+    static let oldBluetoothPlugin = "vita_ns_controller.skprx"
 
-    /// Adds (or moves) the plugin line under *KERNEL; keeps everything else.
-    static func addPlugin(to text: String) -> String {
+    /// Removes the old Bluetooth plugin line(s); keeps everything else.
+    static func removeOldBluetoothPlugin(from text: String) -> String {
         let newline = text.contains("\r\n") ? "\r\n" : "\n"
         var lines = text.components(separatedBy: newline)
-        lines.removeAll { $0.lowercased().contains(pluginName) && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
-        if let k = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "*KERNEL" }) {
-            lines.insert(pluginLine, at: k + 1)
-        } else {
-            lines.insert(contentsOf: ["*KERNEL", pluginLine], at: 0)
-        }
+        lines.removeAll { $0.lowercased().contains(oldBluetoothPlugin) && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
         return lines.joined(separator: newline)
     }
 
-    static func hasPlugin(_ text: String) -> Bool {
-        hasLine(text, name: pluginName)
+    static func hasOldBluetoothPlugin(_ text: String) -> Bool {
+        hasLine(text, name: oldBluetoothPlugin)
     }
 
     static func hasLine(_ text: String, name: String) -> Bool {
@@ -732,6 +727,49 @@ enum PadFlasher {
         return (lines, nil)
     }
 
+    /// what the board sends to the Mac over its USB network card (UDP 47822,
+    /// broadcast): the adapter firmware has no serial port on single-port boards
+    static func readNetLog(seconds: Double) -> (lines: [String], error: String?) {
+        let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard s >= 0 else { return ([], L("socket UDP impossible", "cannot open a UDP socket")) }
+        defer { close(s) }
+        var one: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &one, socklen_t(MemoryLayout<Int32>.size))
+        var a = sockaddr_in()
+        a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        a.sin_family = sa_family_t(AF_INET)
+        a.sin_port = UInt16(47822).bigEndian
+        a.sin_addr.s_addr = INADDR_ANY
+        let bound = withUnsafePointer(to: &a) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0 else {
+            return ([], L("port UDP 47822 occupé (un autre journal est ouvert ?)", "UDP port 47822 busy (another log open?)"))
+        }
+        var tv = timeval(tv_sec: 0, tv_usec: 250_000)
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var lines: [String] = []
+        var buf = [UInt8](repeating: 0, count: 2048)
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            let n = recv(s, &buf, buf.count, 0)
+            if n > 0 {
+                for l in String(decoding: buf[0..<n], as: UTF8.self).split(separator: "\n") {
+                    let t = l.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !t.isEmpty { lines.append(t) }
+                }
+            }
+        }
+        return (lines, nil)
+    }
+
+    /// the "AVPAD-STATUS ..." part of a log line (after the log prefix, if any)
+    static func statusPart(_ line: String) -> String? {
+        guard let r = line.range(of: "AVPAD-STATUS") else { return nil }
+        return String(line[r.lowerBound...])
+    }
+
     /// the board's last status line, in plain words
     static func explainStatus(_ line: String) -> String {
         func value(_ key: String) -> String {
@@ -743,11 +781,22 @@ enum PadFlasher {
             return String(rest.prefix { $0 != " " })
         }
         let wifi = value("wifi"), ssid = value("ssid"), ip = value("ip")
-        var text = L("Wi-Fi « \(ssid) » : \(wifi)", "Wi-Fi \"\(ssid)\": \(wifi)")
+        var text = ssid.isEmpty ? L("Pas de box configurée", "No router configured")
+                                : L("Box « \(ssid) » : \(wifi)", "Router \"\(ssid)\": \(wifi)")
         if ip != "-" && !ip.isEmpty { text += L(", adresse \(ip), signal \(value("rssi")) dBm", ", address \(ip), signal \(value("rssi")) dBm") }
         text += value("usb") == "1" ? L(" · reconnue par le Mac", " · seen by the Mac") : L(" · pas reconnue par le Mac (prise USB native ?)", " · not seen by the Mac (native USB port?)")
         text += value("vita") == "1" ? L(" · la Vita envoie ses touches", " · the Vita sends its buttons") : L(" · rien reçu de la Vita", " · nothing received from the Vita")
         if line.contains("(config.h)") { text += L(" · Wi-Fi de config.h (pas celui de l'assistant)", " · Wi-Fi from config.h (not the installer's one)") }
+        let ap = value("ap")
+        if !ap.isEmpty {
+            let n = Int(value("stations")) ?? 0
+            text += L(" · Wi-Fi de la carte « \(ap) » : \(n) appareil(s) connecté(s)", " · board's own Wi-Fi \"\(ap)\": \(n) device(s) connected")
+            switch value("via") {
+            case "box": text += L(" · la Vita passe par la box", " · the Vita goes through the router")
+            case "own": text += L(" · la Vita passe par le Wi-Fi de la carte", " · the Vita goes through the board's Wi-Fi")
+            default: break
+            }
+        }
         return text
     }
 
@@ -831,24 +880,35 @@ enum PadFlasher {
         return ~crc
     }
 
-    /// 4 KB sector read by the firmware at boot:
-    /// "AVCFG01\0", SSID[33], password[65], name[32], CRC-32 of the 138 first bytes
-    static func configSector(ssid: String, password: String, name: String) -> Data {
-        var b = [UInt8](repeating: 0, count: 142)
+    /// 4 KB sector read by the firmware at boot ("AVCFG02"): the box's Wi-Fi
+    /// (empty: no box), the adapter's name, then the board's own Wi-Fi
+    /// (travelling, no router): SSID[33], password[65]; CRC-32 of the 236
+    /// first bytes. Layout: magic 8, box SSID 33 @8, box password 65 @41,
+    /// name 32 @106, own SSID 33 @138, own password 65 @171, CRC @236.
+    static func configSector(ssid: String, password: String, name: String, apSSID: String, apPassword: String) -> Data {
+        var b = [UInt8](repeating: 0, count: 240)
         func put(_ text: String, at offset: Int, max: Int) {
             let bytes = Array(text.utf8.prefix(max))
             for (i, c) in bytes.enumerated() { b[offset + i] = c }
         }
-        put("AVCFG01", at: 0, max: 7)
+        put("AVCFG02", at: 0, max: 7)
         put(ssid, at: 8, max: 32)
         put(password, at: 41, max: 64)
         put(name, at: 106, max: 31)
-        let crc = crc32(Array(b[0..<138]))
-        b[138] = UInt8(crc & 0xFF)
-        b[139] = UInt8((crc >> 8) & 0xFF)
-        b[140] = UInt8((crc >> 16) & 0xFF)
-        b[141] = UInt8((crc >> 24) & 0xFF)
+        put(apSSID, at: 138, max: 32)
+        put(apPassword, at: 171, max: 64)
+        let crc = crc32(Array(b[0..<236]))
+        b[236] = UInt8(crc & 0xFF)
+        b[237] = UInt8((crc >> 8) & 0xFF)
+        b[238] = UInt8((crc >> 16) & 0xFF)
+        b[239] = UInt8((crc >> 24) & 0xFF)
         return Data(b + [UInt8](repeating: 0xFF, count: 4096 - b.count))
+    }
+
+    /// a password for the board's own Wi-Fi, easy to type on the Vita
+    static func newAPPassword() -> String {
+        let letters = Array("abcdefghjkmnpqrstuvwxyz23456789")
+        return "airvita-" + String((0..<6).map { _ in letters.randomElement()! })
     }
 
     /// esptool's progress, any version: "... 42 %", "(42 %)", "42.1%"
@@ -1010,10 +1070,10 @@ final class InstallerModel: ObservableObject {
     @Published var errorText: String?
 
     // options
-    @Published var installBluetoothPlugin = true
+    /// the old Bluetooth plugin was removed: the Vita must restart
+    @Published var bluetoothPluginRemoved = false
     @Published var screenName = "PS Vita"
     @Published var sound = true
-    @Published var wifiPad = false
     @Published var autoMirror = false
 
     // remote play (Moonlight on the Vita, Sunshine on the Mac)
@@ -1034,6 +1094,9 @@ final class InstallerModel: ObservableObject {
     @Published var padDone = false
     @Published var padFound: String?
     @Published var padOpenNetwork = false
+    /// the board's own Wi-Fi (no router: travelling)
+    @Published var padAPSSID: String = UserDefaults.standard.string(forKey: "padAPSSID") ?? "AirVita-Pad"
+    @Published var padAPPassword: String = UserDefaults.standard.string(forKey: "padAPPassword") ?? PadFlasher.newAPPassword()
     @Published var padStatus: String?
     @Published var wifiNetworks: [WifiNetwork] = []
     @Published var wifiScanning = false
@@ -1054,7 +1117,6 @@ final class InstallerModel: ObservableObject {
 
     let resources = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
     var vpk: URL { resources.appendingPathComponent("AirVita.vpk") }
-    var plugin: URL { resources.appendingPathComponent("vita_ns_controller.skprx") }
     var agent: URL { resources.appendingPathComponent("airvita-agent") }
     var remotePlugin: URL { resources.appendingPathComponent(RemotePlay.pluginName) }
     var padFirmware: URL { resources.appendingPathComponent("airvita_pad.bin") }
@@ -1129,7 +1191,7 @@ final class InstallerModel: ObservableObject {
             if let problem = await ftp.check() {
                 throw InstallError(L("La PS Vita ne répond pas (\(problem)). Ouvre VitaShell, appuie sur SELECT, et vérifie l'adresse \(self.vitaIP).", "The PS Vita does not answer (\(problem)). Open VitaShell, press SELECT, and check the address \(self.vitaIP)."))
             }
-            for file in [self.vpk] + (self.installBluetoothPlugin ? [self.plugin] : []) {
+            for file in [self.vpk] {
                 guard FileManager.default.fileExists(atPath: file.path) else {
                     throw InstallError(L("Fichier manquant dans l'application : \(file.lastPathComponent)", "File missing in the application: \(file.lastPathComponent)"))
                 }
@@ -1147,13 +1209,9 @@ final class InstallerModel: ObservableObject {
             self.say(L("AirVita installé (\(prom.text))", "AirVita installed (\(prom.text))"))
             _ = await ftp.command("DELE /ux0:/data/AirVita.vpk")
 
-            // 2. the Bluetooth controller plugin
-            if self.installBluetoothPlugin {
-                self.busyText = L("Installation du plugin manette...", "Installing the controller plugin...")
-                try await ftp.upload(self.plugin, to: "ur0:/tai")
-                self.say(L("Plugin copié dans ur0:tai", "Plugin copied to ur0:tai"))
-                try await self.updateTaiConfig(ftp)
-            }
+            // 2. the controller is the Wi-Fi adapter: remove the old Bluetooth plugin
+            self.busyText = L("Vérification de l'ancien plugin Bluetooth...", "Checking for the old Bluetooth plugin...")
+            try await self.removeOldBluetoothPlugin(ftp)
 
             // 3. AirVita settings
             try await self.writeSettings(ftp)
@@ -1162,10 +1220,30 @@ final class InstallerModel: ObservableObject {
         }
     }
 
-    /// taiHEN reads ux0:tai/config.txt if it exists, otherwise ur0:tai/config.txt
-    private func updateTaiConfig(_ ftp: VitaFTP) async throws {
-        try await editTaiConfig(ftp, already: { TaiConfig.hasPlugin($0) && $0.contains(TaiConfig.pluginLine) },
-                                change: TaiConfig.addPlugin(to:), what: L("Plugin manette", "Controller plugin"))
+    /// AirVita 1.03 and earlier installed a Bluetooth controller plugin (kernel).
+    /// The controller is the Wi-Fi adapter now: take the plugin out of taiHEN's
+    /// configuration (ux0:tai and ur0:tai, a backup is kept) and delete it.
+    private func removeOldBluetoothPlugin(_ ftp: VitaFTP) async throws {
+        for dir in ["ux0:/tai", "ur0:/tai"] {
+            guard let data = await ftp.download("\(dir)/config.txt"),
+                  let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
+                  TaiConfig.hasOldBluetoothPlugin(text) else { continue }
+            if await ftp.download("\(dir)/config_avant_airvita.txt") == nil {
+                try await ftp.uploadData(data, name: "config_avant_airvita.txt", to: dir)
+                say(L("Sauvegarde : \(dir)/config_avant_airvita.txt", "Backup: \(dir)/config_avant_airvita.txt"))
+            }
+            try await ftp.uploadData(Data(TaiConfig.removeOldBluetoothPlugin(from: text).utf8), name: "config.txt", to: dir)
+            say(L("Ancien plugin Bluetooth retiré de \(dir)/config.txt", "Old Bluetooth plugin removed from \(dir)/config.txt"))
+            bluetoothPluginRemoved = true
+        }
+        let dele = await ftp.command("DELE /ur0:/tai/\(TaiConfig.oldBluetoothPlugin)")
+        if dele.ok {
+            say(L("Ancien plugin Bluetooth supprimé (ur0:tai)", "Old Bluetooth plugin deleted (ur0:tai)"))
+            bluetoothPluginRemoved = true
+        }
+        if bluetoothPluginRemoved {
+            say(L("Redémarre la Vita pour finir de retirer le plugin Bluetooth.", "Restart the Vita to finish removing the Bluetooth plugin."))
+        }
     }
 
     private func editTaiConfig(_ ftp: VitaFTP, already: (String) -> Bool, change: (String) -> String,
@@ -1198,9 +1276,9 @@ final class InstallerModel: ObservableObject {
         let text = AirVitaConfig.update(current, with: [
             "name": name.replacingOccurrences(of: "\n", with: " "),
             "audio": sound ? "1" : "0",
-            "pad": wifiPad ? "wifi" : "bt",
             "auto_mirror": autoMirror ? "1" : "0",
             "lang": Lang.shared.code,
+            "pad_ip": "",   /* the adapter now has two addresses (router, own Wi-Fi): found by broadcast */
         ])
         await ftp.makeDirectory("/ux0:/data/AirVita")
         try await ftp.uploadData(Data(text.utf8), name: "config.txt", to: "ux0:/data/AirVita")
@@ -1262,8 +1340,8 @@ final class InstallerModel: ObservableObject {
         }
     }
 
-    /// looks for the adapter on the Wi-Fi like the Vita does; when found,
-    /// gives its address to the Vita (pad_ip), which then needs no broadcast
+    /// looks for the adapter on the Wi-Fi like the Vita does; when found, sets
+    /// the Vita to the Wi-Fi controller (and clears an old fixed address)
     func checkPadOnNetwork() {
         perform(L("Recherche de l'adaptateur sur le Wi-Fi", "Looking for the adapter on the Wi-Fi")) {
             self.padFound = nil
@@ -1287,40 +1365,55 @@ final class InstallerModel: ObservableObject {
                 self.say(L("Il est associé à une autre Vita : maintiens BOOT 3 s sur la carte pour l'oublier.", "It is paired with another Vita: hold BOOT 3 s on the board to forget it."))
             }
 
-            // the Vita: adapter mode, with its address
-            self.wifiPad = true
+            // the Vita: the adapter's address
             guard !self.vitaIP.isEmpty, await self.ftp.check() == nil else {
                 self.say(L("Pour la Vita : ouvre VitaShell (SELECT) et refais cette vérification, elle y enregistrera l'adresse \(pad.ip).", "For the Vita: open VitaShell (SELECT) and run this check again, it will save the address \(pad.ip) there."))
                 return
             }
             let current = await self.ftp.download("ux0:/data/AirVita/config.txt").flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            let text = AirVitaConfig.update(current, with: ["pad": "wifi", "pad_ip": pad.ip])
+            /* no fixed address: the adapter has one on the box and another on
+             * its own Wi-Fi; AirVita finds it by broadcast on either */
+            let text = AirVitaConfig.update(current, with: ["pad": "wifi", "pad_ip": ""])
             await self.ftp.makeDirectory("/ux0:/data/AirVita")
             try await self.ftp.uploadData(Data(text.utf8), name: "config.txt", to: "ux0:/data/AirVita")
-            self.say(L("✔︎ Vita réglée : manette Wi-Fi, adaptateur à \(pad.ip). Relance AirVita.", "✔︎ Vita set: Wi-Fi controller, adapter at \(pad.ip). Restart AirVita."))
+            self.say(L("✔︎ Vita réglée : manette Wi-Fi, adaptateur trouvé automatiquement (box ou Wi-Fi de la carte). Relance AirVita.", "✔︎ Vita set: Wi-Fi controller, adapter found automatically (router or board's Wi-Fi). Restart AirVita."))
         }
     }
 
-    /// the board's log through its UART port (the USB port can stay plugged in)
+    /// the board's log: over its USB network card (UDP 47822), else through
+    /// the UART port of two-port boards
     func readPadLog() {
         perform(L("Lecture du journal de la carte", "Reading the board's log")) {
-            guard !self.padPort.isEmpty else {
-                throw InstallError(L("Branche aussi la prise UART de la carte au Mac, puis « Actualiser ».", "Also plug the board's UART port into the Mac, then \"Refresh\"."))
-            }
             self.padStatus = nil
-            let port = self.padPort
-            let r = await withCheckedContinuation { (cont: CheckedContinuation<([String], String?), Never>) in
+            let net = await withCheckedContinuation { (cont: CheckedContinuation<([String], String?), Never>) in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let x = PadFlasher.readLog(port: port, seconds: 7)
+                    let x = PadFlasher.readNetLog(seconds: 7)
                     cont.resume(returning: (x.lines, x.error))
                 }
             }
-            if let e = r.1 { throw InstallError(e) }
-            guard !r.0.isEmpty else {
-                throw InstallError(L("La carte n'a rien écrit sur \(port) : est-ce bien sa prise UART ? (programme ancien : reprogramme-la)", "The board wrote nothing on \(port): is it really its UART port? (old firmware: program it again)"))
+            var lines = net.0
+            var source = L("réseau USB", "USB network")
+            if lines.isEmpty, !self.padPort.isEmpty, !self.padPort.contains("usbmodem") {
+                let port = self.padPort
+                let r = await withCheckedContinuation { (cont: CheckedContinuation<([String], String?), Never>) in
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        let x = PadFlasher.readLog(port: port, seconds: 7)
+                        cont.resume(returning: (x.lines, x.error))
+                    }
+                }
+                lines = r.0
+                source = port
             }
-            for line in r.0.suffix(12) { self.say(L("  carte : ", "  board: ") + line) }
-            if let status = r.0.last(where: { $0.hasPrefix("AVPAD-STATUS") }) {
+            guard !lines.isEmpty else {
+                throw InstallError(L("""
+                La carte n'a rien envoyé. Vérifie qu'elle est branchée au Mac par sa prise USB (pas en mode BOOT) et                 que le « Partage Internet » du Mac est désactivé pour elle. \(net.1 ?? "")
+                """, """
+                The board sent nothing. Check that it is plugged into the Mac by its USB port (not in BOOT mode) and                 that the Mac's "Internet Sharing" is off for it. \(net.1 ?? "")
+                """))
+            }
+            self.say(L("Journal de la carte (\(source)) :", "Board log (\(source)):"))
+            for line in lines.suffix(12) { self.say(L("  carte : ", "  board: ") + line) }
+            if let status = lines.last(where: { $0.contains("AVPAD-STATUS") }).flatMap(PadFlasher.statusPart) {
                 self.padStatus = PadFlasher.explainStatus(status)
                 self.say(self.padStatus!)
             } else {
@@ -1339,9 +1432,17 @@ final class InstallerModel: ObservableObject {
         perform(full ? L("Programmation de l'adaptateur AirVita Pad", "Programming the AirVita Pad adapter") : L("Nouveau Wi-Fi pour l'adaptateur", "New Wi-Fi for the adapter")) {
             let ssid = self.padSSID.trimmingCharacters(in: .whitespaces)
             let name = self.padName.trimmingCharacters(in: .whitespaces)
-            guard !ssid.isEmpty else { throw InstallError(L("Indique le nom du Wi-Fi (le même que celui de la Vita).", "Enter the Wi-Fi name (the same as the Vita's).")) }
+            let apSSID = self.padAPSSID.trimmingCharacters(in: .whitespaces)
             guard ssid.utf8.count <= 32 else { throw InstallError(L("Nom du Wi-Fi trop long (32 caractères au plus).", "Wi-Fi name too long (32 characters at most).")) }
-            if self.padOpenNetwork {
+            guard !apSSID.isEmpty, apSSID.utf8.count <= 32 else {
+                throw InstallError(L("Nom du Wi-Fi de la carte : 1 à 32 caractères.", "Name of the board's Wi-Fi: 1 to 32 characters."))
+            }
+            guard (8...63).contains(self.padAPPassword.utf8.count) else {
+                throw InstallError(L("Mot de passe du Wi-Fi de la carte : 8 à 63 caractères.", "Password of the board's Wi-Fi: 8 to 63 characters."))
+            }
+            if ssid.isEmpty {
+                self.padPassword = ""   /* no router: the board's own Wi-Fi only */
+            } else if self.padOpenNetwork {
                 self.padPassword = ""
             } else {
                 guard !self.padPassword.isEmpty else {
@@ -1359,12 +1460,15 @@ final class InstallerModel: ObservableObject {
             }
             UserDefaults.standard.set(ssid, forKey: "padSSID")
             UserDefaults.standard.set(name, forKey: "padName")
+            UserDefaults.standard.set(apSSID, forKey: "padAPSSID")
+            UserDefaults.standard.set(self.padAPPassword, forKey: "padAPPassword")
 
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("airvita-pad-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: tmp) }
             let sector = tmp.appendingPathComponent("avcfg.bin")
-            try PadFlasher.configSector(ssid: ssid, password: self.padPassword, name: name.isEmpty ? "AirVita Pad" : name)
+            try PadFlasher.configSector(ssid: ssid, password: self.padPassword, name: name.isEmpty ? "AirVita Pad" : name,
+                                        apSSID: apSSID, apPassword: self.padAPPassword)
                 .write(to: sector)
 
             var args = ["--chip", "esp32s3", "--port", self.padPort, "--baud", "460800", "write_flash"]
@@ -1395,22 +1499,11 @@ final class InstallerModel: ObservableObject {
                 throw InstallError(PadFlasher.explain(result.output))
             }
             self.padDone = true
-            self.say(full ? L("✔︎ Adaptateur programmé (Wi-Fi « \(ssid) »)", "✔︎ Adapter programmed (Wi-Fi \"\(ssid)\")") : L("✔︎ Nouveau Wi-Fi enregistré dans l'adaptateur (« \(ssid) »)", "✔︎ New Wi-Fi saved in the adapter (\"\(ssid)\")"))
+            let box = ssid.isEmpty ? L("sans box", "no router") : L("box « \(ssid) »", "router \"\(ssid)\"")
+            self.say(full ? L("✔︎ Adaptateur programmé (\(box), Wi-Fi de la carte « \(apSSID) »)", "✔︎ Adapter programmed (\(box), board's Wi-Fi \"\(apSSID)\")")
+                          : L("✔︎ Nouveaux réglages Wi-Fi enregistrés dans l'adaptateur (\(box), Wi-Fi de la carte « \(apSSID) »)", "✔︎ New Wi-Fi settings saved in the adapter (\(box), board's Wi-Fi \"\(apSSID)\")"))
+            self.say(L("Sur la Vita, en déplacement : rejoins « \(apSSID) » (mot de passe \(self.padAPPassword)).", "On the Vita, when travelling: join \"\(apSSID)\" (password \(self.padAPPassword))."))
 
-            // the Vita uses the adapter from now on
-            if !self.wifiPad {
-                self.wifiPad = true
-                if !self.vitaIP.isEmpty, await self.ftp.check() == nil {
-                    do {
-                        try await self.writeSettings(self.ftp)
-                        self.say(L("La Vita passe à la manette Wi-Fi (pad=wifi)", "The Vita switches to the Wi-Fi controller (pad=wifi)"))
-                    } catch {
-                        self.say(L("Réglage de la Vita à faire plus tard (étape « Réglages ») : \(error.localizedDescription)", "Set the Vita later (\"Settings\" step): \(error.localizedDescription)"))
-                    }
-                } else {
-                    self.say(L("Pense à envoyer les réglages à la Vita (étape « Réglages », manette : Wi-Fi)", "Remember to send the settings to the Vita (\"Settings\" step, controller: Wi-Fi)"))
-                }
-            }
         }
     }
 
@@ -1932,9 +2025,9 @@ struct VitaPage: View {
         }
         GroupBox(L("3. Installer", "3. Install")) {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle(L("Installer aussi le plugin manette Bluetooth", "Also install the Bluetooth controller plugin"), isOn: $model.installBluetoothPlugin)
-                LT("Inutile si tu utilises l'adaptateur Wi-Fi AirVita Pad.", "Not needed if you use the AirVita Pad Wi-Fi adapter.")
+                LT("La manette passe par l'adaptateur Wi-Fi AirVita Pad (étape « Manette Wi-Fi »). Si l'ancien plugin manette Bluetooth est sur la Vita, il est retiré.", "The controller goes through the AirVita Pad Wi-Fi adapter (\"Wi-Fi controller\" step). If the old Bluetooth controller plugin is on the Vita, it is removed.")
                     .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button(model.vitaDone ? L("Réinstaller sur la Vita", "Reinstall on the Vita") : L("Installer sur la Vita", "Install on the Vita")) { model.installOnVita() }
                     .disabled(model.busy || model.vitaIP.isEmpty)
                     .controlSize(.large)
@@ -2146,10 +2239,6 @@ struct SettingsPage: View {
         Form {
             TextField(L("Nom de l'écran sur le Mac", "Screen name on the Mac"), text: $model.screenName)
             Toggle(L("Jouer le son du Mac sur la Vita", "Play the Mac's sound on the Vita"), isOn: $model.sound)
-            Picker(L("Manette", "Controller"), selection: $model.wifiPad) {
-                Text("Bluetooth").tag(false)
-                LT("Wi-Fi (adaptateur AirVita Pad)", "Wi-Fi (AirVita Pad adapter)").tag(true)
-            }
             Toggle(L("Lancer la recopie automatiquement à l'ouverture d'AirVita", "Start mirroring automatically when AirVita opens"), isOn: $model.autoMirror)
         }
         .frame(maxWidth: 520)
@@ -2169,14 +2258,14 @@ struct PadPage: View {
     @State private var showPassword = false
 
     var body: some View {
-        LT("Adaptateur manette Wi-Fi (facultatif)", "Wi-Fi controller adapter (optional)").font(.largeTitle.bold())
-        LT("Une petite carte **ESP32-S3** branchée au Mac, que le Mac prend pour une manette PS4 filaire ; la Vita lui envoie ses touches par le Wi-Fi. L'assistant écrit le programme et ton Wi-Fi dans la carte : rien d'autre à installer.", "A small **ESP32-S3** board plugged into the Mac, which the Mac sees as a wired PS4 controller; the Vita sends it its buttons over Wi-Fi. The installer writes the firmware and your Wi-Fi into the board: nothing else to install.")
+        LT("Adaptateur AirVita Pad", "AirVita Pad adapter").font(.largeTitle.bold())
+        LT("Une petite carte **ESP32-S3** branchée au Mac par une seule prise USB. Pour le Mac, c'est à la fois une **manette PS4 filaire** et une **carte réseau**. La carte a son **propre Wi-Fi** : en déplacement, sans box, la Vita s'y connecte et la recopie comme la manette passent par la carte. À la maison, la carte rejoint aussi ta box. L'assistant écrit le programme et les réglages Wi-Fi dans la carte : rien d'autre à installer.", "A small **ESP32-S3** board plugged into the Mac by a single USB port. For the Mac it is both a **wired PS4 controller** and a **network card**. The board has its **own Wi-Fi**: when travelling, with no router, the Vita joins it and both mirroring and the controller go through the board. At home, the board also joins your router. The installer writes the firmware and the Wi-Fi settings into the board: nothing else to install.")
             .fixedSize(horizontal: false, vertical: true)
         Link(L("Carte testée : ESP32-S3 Mini (où l'acheter)", "Tested board: ESP32-S3 Mini (where to buy it)"),
              destination: URL(string: "https://amzn.eu/d/0eFrbOGb")!)
 
         if !model.padFirmwareAvailable {
-            Label(L("Cette version de l'assistant ne contient pas le programme de l'adaptateur. Recompile-la avec make_release.sh (elle télécharge arduino-cli au besoin).", "This version of the installer does not contain the adapter firmware. Rebuild it with make_release.sh (it downloads arduino-cli if needed)."),
+            Label(L("Cette version de l'assistant ne contient pas le programme de l'adaptateur. Recompile-la avec make_release.sh.", "This version of the installer does not contain the adapter firmware. Rebuild it with make_release.sh."),
                   systemImage: "exclamationmark.triangle")
                 .foregroundColor(.orange)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2184,7 +2273,7 @@ struct PadPage: View {
 
         GroupBox(L("1. Brancher la carte au Mac", "1. Plug the board into the Mac")) {
             VStack(alignment: .leading, spacing: 8) {
-                LT("ESP32-S3-DevKitC (deux prises) : prise **UART** (ou COM). Carte à une seule prise (ESP32-S3-Zero, XIAO…) : maintiens **BOOT** en la branchant, puis relâche ; après la programmation, débranche-la et rebranche-la.", "ESP32-S3-DevKitC (two ports): **UART** port (or COM). Board with a single port (ESP32-S3-Zero, XIAO…): hold **BOOT** while plugging it in, then release; after programming, unplug it and plug it in again.")
+                LT("Pour la programmer : maintiens **BOOT** en branchant la carte, puis relâche (ESP32-S3-DevKitC à deux prises : prise **UART**/COM, sans BOOT). Après la programmation, débranche-la et rebranche-la par sa prise **USB**, sans toucher BOOT.", "To program it: hold **BOOT** while plugging the board in, then release (two-port ESP32-S3-DevKitC: **UART**/COM port, no BOOT). After programming, unplug it and plug it in again by its **USB** port, without touching BOOT.")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Picker(L("Port :", "Port:"), selection: $model.padPort) {
@@ -2199,7 +2288,7 @@ struct PadPage: View {
             .padding(4)
         }
 
-        GroupBox(L("2. Wi-Fi de l'adaptateur (2,4 GHz, le même que la Vita)", "2. Adapter Wi-Fi (2.4 GHz, the same as the Vita)")) {
+        GroupBox(L("2. Wi-Fi de la box (2,4 GHz, le même que la Vita) — facultatif", "2. Router Wi-Fi (2.4 GHz, the same as the Vita) — optional")) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     LT("Réseaux autour du Mac", "Networks around the Mac").bold()
@@ -2260,8 +2349,27 @@ struct PadPage: View {
                 }
                 Toggle(L("Réseau sans mot de passe", "Network without a password"), isOn: $model.padOpenNetwork)
                     .font(.caption)
-                LT("Le mot de passe est écrit dans la carte ; l'assistant ne l'enregistre pas sur le Mac.", "The password is written into the board; the installer does not save it on the Mac.")
+                LT("Le mot de passe de la box est écrit dans la carte ; l'assistant ne l'enregistre pas sur le Mac. Laisse le nom vide pour n'utiliser que le Wi-Fi de la carte.", "The router's password is written into the board; the installer does not save it on the Mac. Leave the name empty to use the board's own Wi-Fi only.")
                     .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
+
+        GroupBox(L("3. Wi-Fi de la carte (en déplacement, sans box)", "3. The board's own Wi-Fi (travelling, no router)")) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    TextField("AirVita-Pad", text: $model.padAPSSID)
+                        .textFieldStyle(.roundedBorder).frame(width: 220)
+                    TextField(L("mot de passe", "password"), text: $model.padAPPassword)
+                        .textFieldStyle(.roundedBorder).frame(width: 220)
+                    Button(L("Nouveau", "New")) { model.padAPPassword = PadFlasher.newAPPassword() }
+                        .help(L("Tire un autre mot de passe", "Draws another password"))
+                }
+                LT("À taper une seule fois sur la Vita (Paramètres > Réseau > Paramètres Wi-Fi). Ensuite, dans AirVita, la barre Wi-Fi sous le titre fait passer la Vita de la box à ce Wi-Fi. La carte distribue elle-même les adresses : laisse le **Partage Internet** du Mac désactivé pour elle.", "Type it only once on the Vita (Settings > Network > Wi-Fi Settings). Then, in AirVita, the Wi-Fi bar under the title moves the Vita between the router and this Wi-Fi. The board hands out the addresses itself: leave the Mac's **Internet Sharing** off for it.")
+                    .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
@@ -2271,23 +2379,24 @@ struct PadPage: View {
             Button(L("Programmer l'adaptateur", "Program the adapter")) { model.flashPad(full: true) }
                 .controlSize(.large)
                 .disabled(model.busy || !model.padFirmwareAvailable)
-            Button(L("Changer seulement le Wi-Fi", "Change the Wi-Fi only")) { model.flashPad(full: false) }
+            Button(L("Changer seulement les réglages Wi-Fi", "Change the Wi-Fi settings only")) { model.flashPad(full: false) }
                 .disabled(model.busy || !model.padFirmwareAvailable)
             if let p = model.padProgress {
                 ProgressView(value: p).frame(width: 160)
             }
         }
 
-        GroupBox(L("3. Ensuite", "3. Then")) {
+        GroupBox(L("4. Ensuite", "4. Then")) {
             VStack(alignment: .leading, spacing: 6) {
-                LT("1. Débranche la prise UART et branche la prise **USB** de la carte au Mac (carte à une seule prise : appuie sur RESET). Le Mac voit une « Wireless Controller ».", "1. Unplug the UART port and plug the board's **USB** port into the Mac (single-port board: press RESET). The Mac sees a \"Wireless Controller\".")
-                LT("2. Sur la Vita, la manette passe en Wi-Fi (l'assistant le règle si la Vita est joignable). Le voyant de la carte devient vert quand la Vita envoie ses touches.", "2. On the Vita, the controller switches to Wi-Fi (the installer sets it if the Vita can be reached). The board's LED turns green when the Vita sends its buttons.")
-                LT("Voyant : rouge clignotant lent = Wi-Fi introuvable (nom, 5 GHz seulement) · rouge clignotant rapide = mot de passe refusé · rouge fixe = connexion en cours · bleu = prête · violet = pas reconnue par le Mac · vert = la Vita joue.", "LED: slow red blink = Wi-Fi not found (name, 5 GHz only) · fast red blink = password refused · steady red = connecting · blue = ready · purple = not seen by the Mac · green = the Vita is playing.")
+                LT("1. Débranche la carte et rebranche-la par sa prise **USB**, sans toucher BOOT. Le Mac voit une manette « Wireless Controller » et une carte réseau « AirVita network ».", "1. Unplug the board and plug it in again by its **USB** port, without touching BOOT. The Mac sees a \"Wireless Controller\" and an \"AirVita network\" network card.")
+                LT("2. Sur la Vita, la manette passe en Wi-Fi (l'assistant le règle si la Vita est joignable) ; AirVita trouve la carte tout seul, sur la box comme sur le Wi-Fi de la carte.", "2. On the Vita, the controller switches to Wi-Fi (the installer sets it if the Vita can be reached); AirVita finds the board by itself, on the router as on the board's Wi-Fi.")
+                LT("Voyant : vert = la Vita joue · bleu = prête · violet = pas reconnue par le Mac · rouge clignotant lent = box introuvable (nom, 5 GHz seulement) · rouge clignotant rapide = mot de passe de la box refusé (le rouge ne s'affiche pas quand un appareil est sur le Wi-Fi de la carte).", "LED: green = the Vita is playing · blue = ready · purple = not seen by the Mac · slow red blink = router not found (name, 5 GHz only) · fast red blink = router password refused (no red while a device is on the board's Wi-Fi).")
                     .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 LT("Rouge clignotant rapide alors que le mot de passe est bon, avec une box Wi-Fi 7 (Freebox Ultra…) : désactive le Wi-Fi 7 (802.11be) dans les réglages de la box.", "Fast red blink although the password is right, with a Wi-Fi 7 router (Freebox Ultra…): turn Wi-Fi 7 (802.11be) off in the router's settings.")
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                LT("Changer de box plus tard : « Changer seulement le Wi-Fi » (la Vita reste associée).", "New router later: \"Change the Wi-Fi only\" (the Vita stays paired).")
+                LT("Changer de box ou de mot de passe plus tard : « Changer seulement les réglages Wi-Fi » (la Vita reste associée).", "New router or password later: \"Change the Wi-Fi settings only\" (the Vita stays paired).")
                     .font(.caption).foregroundColor(.secondary)
                 HStack {
                     Button(L("Vérifier l'adaptateur sur le Wi-Fi", "Check the adapter on the Wi-Fi")) { model.checkPadOnNetwork() }
@@ -2296,12 +2405,12 @@ struct PadPage: View {
                         Label(found, systemImage: "checkmark.circle.fill").foregroundColor(.green)
                     }
                 }
-                LT("Cherche la carte comme le fait la Vita, puis donne son adresse à la Vita (VitaShell ouvert, bouton SELECT).", "Looks for the board the way the Vita does, then gives its address to the Vita (VitaShell open, SELECT button).")
+                LT("Cherche la carte sur la box comme le fait la Vita, puis règle la manette Wi-Fi sur la Vita (VitaShell ouvert, bouton SELECT).", "Looks for the board on the router the way the Vita does, then sets the Wi-Fi controller on the Vita (VitaShell open, SELECT button).")
                     .font(.caption).foregroundColor(.secondary)
                 HStack {
                     Button(L("Journal de la carte", "Board log")) { model.readPadLog() }
-                        .disabled(model.busy || model.padPort.isEmpty)
-                    LT("par la prise UART (la prise USB peut rester branchée). Carte à une seule prise (ESP32-S3-Zero, XIAO…) : pas de journal, utilise « Vérifier l'adaptateur sur le Wi-Fi ».", "through the UART port (the USB port can stay plugged in). Single-port board (ESP32-S3-Zero, XIAO…): no log, use \"Check the adapter on the Wi-Fi\".")
+                        .disabled(model.busy)
+                    LT("reçu par la carte réseau USB (carte branchée normalement), sinon par la prise UART des cartes à deux prises.", "received through the USB network card (board plugged in normally), otherwise through the UART port of two-port boards.")
                         .font(.caption).foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2317,7 +2426,7 @@ struct PadPage: View {
 
         HStack {
             NextButton(to: .remote)
-            LT("Tu peux passer cette étape si tu utilises la manette Bluetooth.", "You can skip this step if you use the Bluetooth controller.").foregroundColor(.secondary)
+            LT("Sans l'adaptateur, la Vita n'a pas de manette sur le Mac (la recopie marche quand même).", "Without the adapter, the Vita has no controller on the Mac (mirroring still works).").foregroundColor(.secondary)
         }
         .onAppear {
             model.refreshPadPorts()
@@ -2376,7 +2485,7 @@ struct RemotePage: View {
             Image(systemName: "exclamationmark.triangle").foregroundColor(.orange)
         }
         .fixedSize(horizontal: false, vertical: true)
-        LT("Pour jouer aux jeux du Mac, à la maison ou ailleurs (4G, autre Wi-Fi). L'image vient de **Sunshine** sur le Mac ; AirVita la reçoit lui-même (tuile « Jouer à distance »), l'application Moonlight reste disponible en secours. Les boutons passent par la manette Bluetooth à la maison, ou par l'adaptateur **AirVita Pad** (ESP32-S3) branché au Mac.", "To play the Mac's games, at home or elsewhere (4G, another Wi-Fi). The picture comes from **Sunshine** on the Mac; AirVita receives it itself (\"Remote play\" tile), the Moonlight app stays available as a fallback. The buttons go through the Bluetooth controller at home, or through the **AirVita Pad** adapter (ESP32-S3) plugged into the Mac.")
+        LT("Pour jouer aux jeux du Mac, à la maison ou ailleurs (4G, autre Wi-Fi). L'image vient de **Sunshine** sur le Mac ; AirVita la reçoit lui-même (tuile « Jouer à distance »), l'application Moonlight reste disponible en secours. Les boutons passent par l'adaptateur **AirVita Pad** (ESP32-S3) branché au Mac.", "To play the Mac's games, at home or elsewhere (4G, another Wi-Fi). The picture comes from **Sunshine** on the Mac; AirVita receives it itself (\"Remote play\" tile), the Moonlight app stays available as a fallback. The buttons go through the **AirVita Pad** adapter (ESP32-S3) plugged into the Mac.")
             .fixedSize(horizontal: false, vertical: true)
 
         GroupBox(L("1. Sunshine sur le Mac", "1. Sunshine on the Mac")) {
@@ -2522,10 +2631,10 @@ struct DonePage: View {
         GroupBox(L("Dernière étape sur la Vita", "Last step on the Vita")) {
             VStack(alignment: .leading, spacing: 6) {
                 LT("1. Ferme la fenêtre FTP de VitaShell (bouton ○ ou ✕).", "1. Close VitaShell's FTP window (○ or ✕ button).")
-                if model.installBluetoothPlugin {
-                    LT("2. **Redémarre la Vita** (maintiens le bouton d'alimentation > Éteindre, puis rallume-la) pour activer le plugin manette.", "2. **Restart the Vita** (hold the power button > Power Off, then turn it on again) to enable the controller plugin.")
+                if model.bluetoothPluginRemoved {
+                    LT("2. **Redémarre la Vita** (maintiens le bouton d'alimentation > Éteindre, puis rallume-la) : l'ancien plugin manette Bluetooth a été retiré.", "2. **Restart the Vita** (hold the power button > Power Off, then turn it on again): the old Bluetooth controller plugin was removed.")
                 }
-                LT("\(model.installBluetoothPlugin ? 3 : 2). Lance **AirVita** depuis l'écran d'accueil.", "\(model.installBluetoothPlugin ? 3 : 2). Start **AirVita** from the home screen.")
+                LT("\(model.bluetoothPluginRemoved ? 3 : 2). Lance **AirVita** depuis l'écran d'accueil.", "\(model.bluetoothPluginRemoved ? 3 : 2). Start **AirVita** from the home screen.")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
@@ -2534,7 +2643,7 @@ struct DonePage: View {
             VStack(alignment: .leading, spacing: 6) {
                 LT("• Recopie : touche **LANCER LA RECOPIE** sur la Vita, ou sur le Mac : Centre de contrôle > Recopie de l'écran > « \(model.screenName) ».", "• Mirroring: touch **START MIRRORING** on the Vita, or on the Mac: Control Center > Screen Mirroring > \"\(model.screenName)\".")
                 LT("• Son : choisis « \(model.screenName) » dans Réglages Système > Son > Sortie si besoin.", "• Sound: choose \"\(model.screenName)\" in System Settings > Sound > Output if needed.")
-                LT("• Manette Bluetooth : la première fois, touche **MAINTENIR : JUMELER** sur la Vita, puis ajoute « Wireless Controller » dans Réglages Système > Bluetooth du Mac.", "• Bluetooth controller: the first time, touch **PAIR** (hold 2 s) on the Vita, then add \"Wireless Controller\" in the Mac's System Settings > Bluetooth.")
+                LT("• Manette : branche l'adaptateur AirVita Pad au Mac ; AirVita le trouve tout seul (tuile « Adaptateur Wi-Fi » : touche-la pour relancer la recherche). Si tu avais jumelé la Vita en Bluetooth, tu peux oublier « Wireless Controller » dans Réglages Système > Bluetooth du Mac.", "• Controller: plug the AirVita Pad adapter into the Mac; AirVita finds it by itself (\"Wi-Fi adapter\" tile: touch it to search again). If you had paired the Vita over Bluetooth, you can forget \"Wireless Controller\" in the Mac's System Settings > Bluetooth.")
                 LT("• Quitter AirVita : maintiens SELECT + START 2 secondes.", "• Quit AirVita: hold SELECT + START for 2 seconds.")
             }
             .fixedSize(horizontal: false, vertical: true)

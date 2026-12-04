@@ -92,6 +92,18 @@ int airvita_get_ip_string(char *out, int out_len)
     return 0;
 }
 
+int airvita_get_ssid(char *out, int out_len)
+{
+    SceNetCtlInfo info;
+    memset(&info, 0, sizeof(info));
+    if (!airvita_net_connected() || sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_SSID, &info) < 0) {
+        snprintf(out, out_len, "%s", "");
+        return -1;
+    }
+    snprintf(out, out_len, "%.32s", info.ssid);
+    return 0;
+}
+
 uint32_t airvita_get_ipv4(void)
 {
     char ip[32];

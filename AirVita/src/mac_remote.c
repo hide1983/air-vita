@@ -896,6 +896,8 @@ void mac_remote_get_screen_label(char *out, int out_len)
         snprintf(out, out_len, TR("Écran séparé", "Separate display"));
     } else if (!strcmp(screen_choice, "main")) {
         snprintf(out, out_len, TR("Écran principal", "Main screen"));
+    } else if (!strcmp(screen_choice, "sharp")) {
+        snprintf(out, out_len, TR("Netteté maximale", "Maximum sharpness"));
     } else {
         unsigned int id = (unsigned int) strtoul(screen_choice, NULL, 10);
         snprintf(out, out_len, TR("Écran %u", "Screen %u"), id);
