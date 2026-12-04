@@ -6,8 +6,9 @@
 
 PS Vita homebrew that turns the console into an **AirPlay display for the Mac** (screen mirroring with sound) and a **controller** for the Mac's games.
 
-- **Screen mirroring**: the Vita shows up as an AirPlay display ("PS Vita") in the Mac's Control Center. H.264 video decoded by the Vita's chip, AAC-ELD / ALAC sound. From the Vita, choose which Mac screen is mirrored, or make it a separate display.
-- **Controller**: over Wi-Fi with the **AirVita Pad** adapter (ESP32-S3 plugged into the Mac, seen as a wired PS4 controller). The Vita's Bluetooth is not used: it shares the console's only 2.4 GHz radio with the Wi-Fi of the mirroring, which takes it away for seconds at a time (Bluetooth controller removed in 1.04). **No router** (1.05): the board has its own Wi-Fi and is also a USB network card for the Mac; mirroring and the controller then go through it.
+- **Screen mirroring**: the Vita shows up as an AirPlay display ("PS Vita") in the Mac's Control Center. H.264 video decoded by the Vita's chip, AAC-ELD / ALAC sound. From the Vita, choose which Mac screen is mirrored, make it a separate display, or pick **maximum sharpness** (the Mac draws at the Vita's size). The **"Fast · 60 / Sharp · 30"** button chooses between smoothness and sharpness when the bitrate is low.
+- **Controller**: over Wi-Fi with the **AirVita Pad** adapter (ESP32-S3 plugged into the Mac, seen as a wired PS4 controller). The Vita's Bluetooth is not used: it shares the console's only 2.4 GHz radio with the Wi-Fi of the mirroring, which takes it away for seconds at a time (Bluetooth controller removed in 1.04).
+- **No router, travelling** (1.05): the adapter has its **own Wi-Fi** and is also a **USB network card** for the Mac, on the same plug; mirroring and the controller then go through it, with no router and nothing to set on the Mac. At home, it also joins the router. In AirVita, the **Wi-Fi bar** under the title moves the Vita from one network to the other.
 - **Driving the Mac from the Vita** (Mac agent): start mirroring, open / quit applications, show them full screen on the Vita.
 - **Remote play** (*experimental*): Moonlight client built into AirVita, with Sunshine on the Mac (at home or over the Internet).
 - **AirVita Installer**: Mac application that installs everything without technical knowledge, including programming the ESP32-S3 adapter.
@@ -33,11 +34,11 @@ Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) and a
 | For | You need |
 |---|---|
 | **PS Vita** | a PS Vita (1000 or 2000 model) on firmware **3.60 to 3.74** with **HENkaku / Ensō or h-encore**, **taiHEN** and **VitaShell** (its FTP server is used for the installation) |
-| **Mac** | **macOS 13 Ventura** or later, Apple Silicon or Intel, on the **same network** as the Vita |
+| **Mac** | **macOS 13 Ventura** or later, Apple Silicon or Intel, on the **same network** as the Vita, or linked to the adapter (no router: leave **Internet Sharing** off for it) |
 | **Mac agent** | the **Accessibility** permission (System Settings > Privacy & Security), given once |
-| **Controller** | the **AirVita Pad** adapter: an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, for example [this ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) and a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off) |
+| **Controller** | the **AirVita Pad** adapter: an **ESP32-S3 board with native USB** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, for example [this ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)); at home, a **2.4 GHz** Wi-Fi (Wi-Fi 7 router: turn 802.11be off); with no router, nothing else |
 | **Remote play** (optional, experimental) | [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac; away from home, a router that forwards the ports (or UPnP) |
-| **Building it yourself** | [VitaSDK](https://vitasdk.org), Apple developer tools, cmake, about 2 GB free (ESP32 firmware included): `make_release.sh` installs what is missing |
+| **Building it yourself** | [VitaSDK](https://vitasdk.org), Apple developer tools, cmake, about 2 GB free: `make_release.sh` installs what is missing. The ESP32-S3 firmware is rebuilt when [ESP-IDF 5.3](https://docs.espressif.com/projects/esp-idf/) is installed, otherwise the repository's prebuilt image is used |
 
 ## Security
 
@@ -47,7 +48,8 @@ AirVita is open source (GPL-3.0): everything that runs on the Vita and the Mac i
 
 | Part | Runs | Access |
 |---|---|---|
-| AirVita (`AirVita.vpk`) | Vita app | local network only: AirPlay receiver, Mac agent, Wi-Fi adapter, Sunshine (remote play) |
+| AirVita (`AirVita.vpk`) | Vita app | local network only: AirPlay receiver, Mac agent, Wi-Fi adapter, Sunshine (remote play); the Wi-Fi bar only opens the Wi-Fi page of the Vita's Settings |
+| AirVita Pad adapter | ESP32-S3 plugged into the Mac | USB controller, USB network card and own Wi-Fi (WPA2, password chosen in the installer); links only the Mac and the devices on its Wi-Fi, no Internet access; hands out 192.168.77.x addresses; answers only the first paired Vita; log sent to the Mac only (UDP 47822) |
 | `airvita_remote_pad.suprx` | Vita user plugin, loaded **only** in the Moonlight apps | sends the buttons to the Wi-Fi adapter |
 | Mac agent (`airvita-agent`) | LaunchAgent, your user account | TCP 47800 / UDP 47801 on the local network; opens or quits **only** the apps of `apps.txt`, **only** for a Vita you approved; the **Accessibility** permission is used to move windows and click Control Center's Screen Mirroring |
 | Installer | Mac app | VitaShell FTP, the agent, the ESP32-S3 over USB; it downloads only the Moonlight apps you tick (from their GitHub releases) and, if you ask for it, your public IP address (api.ipify.org) |
@@ -71,6 +73,17 @@ Each release also links its [VirusTotal](https://www.virustotal.com) reports. A 
 | `AirVita.vpk` | [report](https://www.virustotal.com/gui/file/7d46f5d72f2fc107f5e0ea1e5b9df58807a728ad92e4eff33a88eeda2fd120ec) |
 | `vita_ns_controller.skprx` | [report](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [report](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
+
+## What's new in 1.05
+
+- **No-router mode**: the adapter also becomes a USB network card and creates its own Wi-Fi; mirroring and the controller go through it. It joins the router at the same time, and the controller answers on both networks.
+- **Wi-Fi bar** in AirVita: the Vita's network and address, the Wi-Fi Settings one touch away, network changes followed automatically.
+- **"Fast · 60 / Sharp · 30"**: at 30 frames per second, each picture gets twice as much data.
+- **Less delay**: the Vita's decoder holds 4 pictures instead of 7.
+- **Maximum sharpness** (Mac screen page): the Mac's screen copies the Vita at its size.
+- **Installer**: new adapter firmware, router Wi-Fi optional, the board's own Wi-Fi settings, board log over USB.
+
+Details: [`AirVita/esp32-pad/README.en.md`](AirVita/esp32-pad/README.en.md).
 
 ## Repository content
 

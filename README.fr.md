@@ -6,8 +6,9 @@
 
 Homebrew PS Vita qui transforme la console en **écran AirPlay pour le Mac** (recopie d'écran avec le son) et en **manette** pour les jeux du Mac.
 
-- **Recopie d'écran** : la Vita apparaît comme un écran AirPlay (« PS Vita ») dans le Centre de contrôle du Mac. Vidéo H.264 décodée par la puce de la Vita, son AAC-ELD / ALAC. On choisit depuis la Vita l'écran du Mac recopié, ou d'en faire un écran séparé.
-- **Manette** : en Wi-Fi avec l'adaptateur **AirVita Pad** (ESP32-S3 branché sur le Mac, vu comme une manette PS4 filaire). Le Bluetooth de la Vita n'est pas utilisé : il partage la seule radio 2,4 GHz de la console avec le Wi-Fi de la recopie, qui la lui prend pendant des secondes entières (manette Bluetooth retirée en 1.04). **Sans box** (1.05) : la carte a son propre Wi-Fi et sert aussi de carte réseau USB au Mac ; la recopie et la manette passent alors par elle.
+- **Recopie d'écran** : la Vita apparaît comme un écran AirPlay (« PS Vita ») dans le Centre de contrôle du Mac. Vidéo H.264 décodée par la puce de la Vita, son AAC-ELD / ALAC. On choisit depuis la Vita l'écran du Mac recopié, d'en faire un écran séparé, ou la **netteté maximale** (le Mac dessine à la taille de la Vita). Le bouton **« Réactif · 60 / Net · 30 »** choisit entre fluidité et netteté quand le débit est faible.
+- **Manette** : en Wi-Fi avec l'adaptateur **AirVita Pad** (ESP32-S3 branché sur le Mac, vu comme une manette PS4 filaire). Le Bluetooth de la Vita n'est pas utilisé : il partage la seule radio 2,4 GHz de la console avec le Wi-Fi de la recopie, qui la lui prend pendant des secondes entières (manette Bluetooth retirée en 1.04).
+- **Sans box, en déplacement** (1.05) : l'adaptateur a son **propre Wi-Fi** et sert aussi de **carte réseau USB** au Mac, sur la même prise ; la recopie et la manette passent alors par lui, sans routeur ni réglage sur le Mac. À la maison, il rejoint aussi la box. Dans AirVita, la **barre Wi-Fi** sous le titre fait passer la Vita d'un réseau à l'autre.
 - **Pilotage du Mac depuis la Vita** (agent du Mac) : lancer la recopie, ouvrir / fermer des applications, les afficher en plein écran sur la Vita.
 - **Jeu à distance** (*expérimental*) : client Moonlight intégré à AirVita, avec Sunshine sur le Mac (à la maison ou par Internet).
 - **Installer AirVita** : application Mac qui installe tout sans connaissance technique, y compris la programmation de l'adaptateur ESP32-S3.
@@ -33,11 +34,11 @@ Testé sur PS Vita en firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) et macOS
 | Pour | Il faut |
 |---|---|
 | **PS Vita** | PS Vita (modèle 1000 ou 2000) en firmware **3.60 à 3.74** avec **HENkaku / Ensō ou h-encore**, **taiHEN** et **VitaShell** (son serveur FTP sert à l'installation) |
-| **Mac** | **macOS 13 Ventura** ou plus récent, Apple Silicon ou Intel, sur le **même réseau** que la Vita |
+| **Mac** | **macOS 13 Ventura** ou plus récent, Apple Silicon ou Intel, sur le **même réseau** que la Vita, ou relié à l'adaptateur (sans box : laisser le **Partage Internet** désactivé pour lui) |
 | **Agent du Mac** | l'accès **Accessibilité** (Réglages Système > Confidentialité et sécurité), donné une fois |
-| **Manette** | l'adaptateur **AirVita Pad** : une carte **ESP32-S3 avec USB natif** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, par exemple [cette ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) et un Wi-Fi **2,4 GHz** (box Wi-Fi 7 : désactiver le 802.11be) |
+| **Manette** | l'adaptateur **AirVita Pad** : une carte **ESP32-S3 avec USB natif** (DevKitC-1, ESP32-S3-Zero, XIAO ESP32S3…, par exemple [cette ESP32-S3 Mini](https://amzn.eu/d/0eFrbOGb)) ; à la maison, un Wi-Fi **2,4 GHz** (box Wi-Fi 7 : désactiver le 802.11be) ; sans box, rien d'autre |
 | **Jeu à distance** (facultatif, expérimental) | [Sunshine](https://github.com/LizardByte/Sunshine) sur le Mac ; hors de la maison, une box qui redirige les ports (ou UPnP) |
-| **Compiler soi-même** | [VitaSDK](https://vitasdk.org), outils de développement d'Apple, cmake, environ 2 Go libres (programme de l'ESP32 compris) : `make_release.sh` installe ce qui manque |
+| **Compiler soi-même** | [VitaSDK](https://vitasdk.org), outils de développement d'Apple, cmake, environ 2 Go libres : `make_release.sh` installe ce qui manque. Le programme de l'ESP32-S3 est recompilé si [ESP-IDF 5.3](https://docs.espressif.com/projects/esp-idf/) est installé, sinon l'image précompilée du dépôt est utilisée |
 
 ## Sécurité
 
@@ -47,7 +48,8 @@ AirVita est un logiciel libre (GPL-3.0) : tout ce qui tourne sur la Vita et sur 
 
 | Partie | Où | Accès |
 |---|---|---|
-| AirVita (`AirVita.vpk`) | appli Vita | réseau local uniquement : récepteur AirPlay, agent du Mac, adaptateur Wi-Fi, Sunshine (jeu à distance) |
+| AirVita (`AirVita.vpk`) | appli Vita | réseau local uniquement : récepteur AirPlay, agent du Mac, adaptateur Wi-Fi, Sunshine (jeu à distance) ; la barre Wi-Fi ouvre seulement la page Wi-Fi des Paramètres de la Vita |
+| Adaptateur AirVita Pad | ESP32-S3 branché au Mac | manette USB, carte réseau USB et Wi-Fi propre (WPA2, mot de passe choisi dans l'assistant) ; relie seulement le Mac et les appareils de son Wi-Fi, sans accès à Internet ; distribue les adresses 192.168.77.x ; ne répond qu'à la première Vita associée ; journal envoyé au Mac seulement (UDP 47822) |
 | `airvita_remote_pad.suprx` | plugin utilisateur de la Vita, chargé **seulement** dans les applis Moonlight | envoie les touches à l'adaptateur Wi-Fi |
 | Agent du Mac (`airvita-agent`) | LaunchAgent, ton compte utilisateur | TCP 47800 / UDP 47801 sur le réseau local ; ouvre ou ferme **seulement** les applis de `apps.txt`, **seulement** pour une Vita que tu as autorisée ; l'accès **Accessibilité** sert à déplacer les fenêtres et à cliquer dans Recopie de l'écran du Centre de contrôle |
 | Assistant | appli Mac | FTP de VitaShell, l'agent, l'ESP32-S3 en USB ; il ne télécharge que les applis Moonlight que tu coches (depuis leurs pages GitHub) et, si tu le demandes, ton adresse IP publique (api.ipify.org) |
@@ -71,6 +73,17 @@ Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com)
 | `AirVita.vpk` | [rapport](https://www.virustotal.com/gui/file/7d46f5d72f2fc107f5e0ea1e5b9df58807a728ad92e4eff33a88eeda2fd120ec) |
 | `vita_ns_controller.skprx` | [rapport](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [rapport](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
+
+## Nouveautés de la version 1.05
+
+- **Mode sans box** : l'adaptateur devient aussi une carte réseau USB et crée son propre Wi-Fi ; recopie et manette passent par lui. Il rejoint la box en même temps, et la manette répond sur les deux réseaux.
+- **Barre Wi-Fi** dans AirVita : réseau et adresse de la Vita, ouverture directe des Paramètres Wi-Fi, suivi automatique du changement de réseau.
+- **« Réactif · 60 / Net · 30 »** : à 30 images/s, chaque image reçoit deux fois plus de données.
+- **Moins de retard** : le décodeur de la Vita garde 4 images au lieu de 7.
+- **Netteté maximale** (page Écran du Mac) : l'écran du Mac recopie la Vita à sa définition.
+- **Assistant** : nouveau programme de l'adaptateur, Wi-Fi de la box facultatif, Wi-Fi de la carte réglable, journal de la carte par l'USB.
+
+Détails : [`AirVita/esp32-pad/README.md`](AirVita/esp32-pad/README.md).
 
 ## Contenu du dépôt
 
