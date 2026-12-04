@@ -203,7 +203,7 @@ Clés du client intégré : `ux0:data/AirVita/moonlight/` (créées la première
 
 Le journal est dans `ux0:data/AirVita/log.txt` (sur la Vita) et `~/Library/Logs/airvita-agent.log` (sur le Mac). Envoie-les avec la description du problème.
 
-**Erreur C2-12828-1 au lancement d'AirVita** — l'application a planté. Active **Enable unsafe homebrew** dans Paramètres > HENkaku Settings (AirVita en a besoin, et depuis la version 01.02 elle le dit au lieu de planter), désactive tes autres plugins le temps d'un essai, et vérifie qu'il reste de la place sur la carte mémoire. Si ça plante encore, envoie `log.txt` et le fichier `ux0:data/psp2core-….psp2dmp` indiqué dans l'erreur.
+**Erreur C2-12828-1 au lancement d'AirVita** — l'application a planté. Active **Enable unsafe homebrew** dans Paramètres > HENkaku Settings (AirVita en a besoin, et depuis la version 01.03 elle le dit au lieu de planter), désactive tes autres plugins le temps d'un essai, et vérifie qu'il reste de la place sur la carte mémoire. Si ça plante encore, envoie `log.txt` et le fichier `ux0:data/psp2core-….psp2dmp` indiqué dans l'erreur.
 
 ## Licences
 

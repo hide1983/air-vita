@@ -61,7 +61,7 @@ No telemetry, no account, no data sent anywhere else. Files on the Mac: `~/Libra
 **Checking a download** — release files are built by [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) from the release's source, with a signed build provenance attestation and `SHA256SUMS.txt`:
 
 ```sh
-gh attestation verify Installer-AirVita-01.02.zip -R hide1983/air-vita   # built from this repository?
+gh attestation verify Installer-AirVita-01.03.zip -R hide1983/air-vita   # built from this repository?
 shasum -a 256 -c SHA256SUMS.txt                                      # file unchanged?
 ```
 
