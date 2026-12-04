@@ -20,6 +20,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/io/devctl.h>
 #include <psp2/appmgr.h>
 #include <vita2d.h>
 
@@ -1144,6 +1145,40 @@ static void draw_message(vita2d_pgf *font, const char *title, const char *msg, i
     vita2d_swap_buffers();
 }
 
+/* AirVita is built UNSAFE (clock frequencies, launching other applications):
+   with "Enable unsafe homebrew" off in HENkaku Settings it runs in safe mode
+   and can crash (C2-12828-1). Same test as VitaShell. */
+static int unsafe_homebrew_disabled(void)
+{
+    return sceIoDevctl("ux0:", 0x3001, NULL, 0, NULL, 0) == (int) 0x80010030;
+}
+
+/* a message that stays until a button is pressed (or 60 s) */
+static void wait_message(vita2d_pgf *font, const char *title, const char *msg)
+{
+    const char *hint = TR("Appuie sur une touche pour quitter", "Press any button to quit");
+    SceCtrlData pad, prev;
+    memset(&prev, 0, sizeof(prev));
+    sceCtrlPeekBufferPositive(0, &prev, 1);
+    for (int i = 0; i < 60 * 60; i++) {           /* vblank wait: 60 frames/s */
+        vita2d_start_drawing();
+        vita2d_clear_screen();
+        ui_begin_frame();
+        ui_background(0);
+        ui_round_rect(170, 156, 620, 232, 24, UI_CARD);
+        int tw = ui_text_width(font, 1.4f, title);
+        ui_text_bold(font, 480 - tw / 2, 222, 1.4f, UI_TEXT, title);
+        ui_text_wrap(font, 200, 268, 560, 28, 0.76f, UI_MUTED, msg, 1, 2);
+        ui_text_centered(font, 170, 620, 360, 0.72f, UI_ACCENT, hint);
+        vita2d_end_drawing();
+        vita2d_swap_buffers();
+        memset(&pad, 0, sizeof(pad));
+        sceCtrlPeekBufferPositive(0, &pad, 1);
+        if (pad.buttons & ~prev.buttons) break;
+        prev = pad;
+    }
+}
+
 /* rear touchpad -> ZL / ZR / L3 / R3 */
 static uint8_t rear_touch_buttons(const SceTouchData *rear)
 {
@@ -1174,11 +1209,6 @@ int main(void)
         config_save();
     }
 
-    scePowerSetArmClockFrequency(444);
-    scePowerSetBusClockFrequency(222);
-    scePowerSetGpuClockFrequency(222);
-    scePowerSetGpuXbarClockFrequency(166);
-
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
@@ -1190,6 +1220,19 @@ int main(void)
     vita2d_set_clear_color(COLOR_BG);
     vita2d_set_vblank_wait(1);
     vita2d_pgf *font = vita2d_load_default_pgf();
+
+    if (unsafe_homebrew_disabled()) {
+        LOG("\"Enable unsafe homebrew\" is off in HENkaku Settings: stopping");
+        wait_message(font, "AirVita",
+                     TR("Active « Enable unsafe homebrew » dans Paramètres > HENkaku Settings, puis relance AirVita.",
+                        "Turn on \"Enable unsafe homebrew\" in Settings > HENkaku Settings, then start AirVita again."));
+        goto out;
+    }
+
+    scePowerSetArmClockFrequency(444);
+    scePowerSetBusClockFrequency(222);
+    scePowerSetGpuClockFrequency(222);
+    scePowerSetGpuXbarClockFrequency(166);
 
     if (video_init() < 0) {
         draw_message(font, "AirVita", TR("Impossible d'initialiser le décodeur vidéo (voir ux0:data/AirVita/log.txt).", "Cannot start the video decoder (see ux0:data/AirVita/log.txt)."), 0);

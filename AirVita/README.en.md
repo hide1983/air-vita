@@ -203,6 +203,8 @@ Built-in client keys: `ux0:data/AirVita/moonlight/` (created the first time, up 
 
 The log is in `ux0:data/AirVita/log.txt` (on the Vita) and `~/Library/Logs/airvita-agent.log` (on the Mac). Send them with a description of the problem.
 
+**Error C2-12828-1 when starting AirVita** — the application crashed. Turn on **Enable unsafe homebrew** in Settings > HENkaku Settings (AirVita needs it, and since version 01.02 it says so instead of crashing), disable your other plugins for a test, and check that the memory card has free space. If it still crashes, send `log.txt` and the `ux0:data/psp2core-….psp2dmp` file named in the error.
+
 ## Licenses
 
 - `uxplay_lib/`: UxPlay code (GPL-3.0 / LGPL-2.1 depending on the file, see `uxplay_lib/LICENSE.UxPlay`), modified for the Vita.
