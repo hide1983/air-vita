@@ -61,7 +61,7 @@ Pas de télémétrie, pas de compte, aucune donnée envoyée ailleurs. Fichiers 
 **Vérifier un téléchargement** — les fichiers des versions sont compilés par [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) à partir du code de la version, avec une attestation de provenance signée et `SHA256SUMS.txt` :
 
 ```sh
-gh attestation verify Installer-AirVita-01.05.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
+gh attestation verify Installer-AirVita-01.06.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
 shasum -a 256 -c SHA256SUMS.txt                                      # fichier intact ?
 ```
 
@@ -74,7 +74,7 @@ Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com)
 | `vita_ns_controller.skprx` | [rapport](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [rapport](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
 
-## Dans la prochaine version
+## Nouveautés de la version 1.06
 
 - **Appairage sécurisé** : la première fois, le Mac et la Vita affichent le même code à 6 chiffres à valider ; ensuite chaque connexion est vérifiée avec une clé commune (HMAC-SHA256), et les paquets de la manette sont signés et protégés contre la répétition. Les Vitas avec un ancien AirVita doivent être mises à jour.
 - **Icône dans la barre des menus** pour l'agent du Mac : Vitas autorisées, leur code d'appairage, « Oublier cette Vita ».

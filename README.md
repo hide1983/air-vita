@@ -61,7 +61,7 @@ No telemetry, no account, no data sent anywhere else. Files on the Mac: `~/Libra
 **Checking a download** — release files are built by [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) from the release's source, with a signed build provenance attestation and `SHA256SUMS.txt`:
 
 ```sh
-gh attestation verify Installer-AirVita-01.05.zip -R hide1983/air-vita   # built from this repository?
+gh attestation verify Installer-AirVita-01.06.zip -R hide1983/air-vita   # built from this repository?
 shasum -a 256 -c SHA256SUMS.txt                                      # file unchanged?
 ```
 
@@ -74,7 +74,7 @@ Each release also links its [VirusTotal](https://www.virustotal.com) reports. A 
 | `vita_ns_controller.skprx` | [report](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [report](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
 
-## Coming in the next version
+## What's new in 1.06
 
 - **Secure pairing**: the first time, the Mac and the Vita show the same 6-digit code to approve; afterwards each connection is checked with a shared key (HMAC-SHA256), and the controller packets are signed and protected against replay. Vitas with an older AirVita must be updated.
 - **Menu bar icon** for the Mac agent: allowed Vitas, their pairing code, "Forget this Vita".
