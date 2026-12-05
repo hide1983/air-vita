@@ -21,6 +21,7 @@
 #include <psp2/kernel/threadmgr.h>
 
 #include "mac_remote.h"
+#include "avsec.h"
 #include "i18n.h"
 #include "log.h"
 
@@ -59,6 +60,8 @@ static volatile int list_running;   /* the page shows the open applications */
 
 static char dev_name[64];
 static char dev_token[40];
+/* code shown in big while the Mac asks the user (first pairing), -1 otherwise */
+static volatile int pairing_code = -1;
 static char ip_override[32];
 static char ip_airplay[32];
 static char ip_discovered[32];
@@ -472,16 +475,55 @@ static void do_request(int type, const char *name, int pid)
         return;
     }
 
-    snprintf(line, sizeof(line), "HELLO 1 %s %s", dev_token, dev_name);
+    /* HELLO 2: the key never goes over the network once paired (avsec.h) */
+    uint8_t key[AVSEC_KEY_LEN], id[AVSEC_ID_LEN];
+    char id_hex[AVSEC_ID_LEN * 2 + 1];
+    if (avsec_unhex(dev_token, key, sizeof(key))) {
+        set_status("%s", TR("Identifiant de la Vita invalide (agent_token dans config.txt)", "Invalid Vita identifier (agent_token in config.txt)"));
+        goto out;
+    }
+    avsec_id(key, id);
+    avsec_hex(id, sizeof(id), id_hex);
+    snprintf(line, sizeof(line), "HELLO 2 %s %s", id_hex, dev_name);
     if (send_line(&c, line) < 0) goto io_error;
-    int r = read_line(&c, line, sizeof(line), 2000);
-    if (r == 0) {
-        set_status(TR("Autoriser la PS Vita dans la fenêtre AirVita du Mac...", "Allow the PS Vita in the AirVita window on the Mac..."));
+    int r = read_line(&c, line, sizeof(line), REPLY_TIMEOUT_MS);
+    if (r <= 0) goto io_error;
+    if (!strncmp(line, "CHAL ", 5)) {
+        /* already paired: prove we have the key */
+        uint8_t nonce[AVSEC_NONCE_LEN], auth[AVSEC_AUTH_LEN];
+        char auth_hex[AVSEC_AUTH_LEN * 2 + 1];
+        if (strlen(line + 5) < AVSEC_NONCE_LEN * 2 || avsec_unhex(line + 5, nonce, sizeof(nonce))) {
+            set_status(TR("Réponse inattendue : %.60s", "Unexpected answer: %.60s"), line);
+            goto out;
+        }
+        avsec_auth(key, nonce, auth);
+        avsec_hex(auth, sizeof(auth), auth_hex);
+        snprintf(line, sizeof(line), "AUTH %s", auth_hex);
+        if (send_line(&c, line) < 0) goto io_error;
+        r = read_line(&c, line, sizeof(line), REPLY_TIMEOUT_MS);
+    } else if (!strncmp(line, "PAIR", 4)) {
+        /* first time: the key goes once, the user checks the same code on both screens */
+        unsigned code = (unsigned) avsec_code(key);
+        set_status(TR("Code d'appairage %03u %03u : autoriser sur le Mac seulement s'il affiche le même code",
+                      "Pairing code %03u %03u: allow on the Mac only if it shows the same code"),
+                   code / 1000, code % 1000);
+        LOG("mac: pairing with the agent, code %06u", code);
+        char key_hex[AVSEC_KEY_LEN * 2 + 1];
+        avsec_hex(key, sizeof(key), key_hex);
+        snprintf(line, sizeof(line), "KEY %s", key_hex);
+        if (send_line(&c, line) < 0) goto io_error;
+        pairing_code = (int) code;
         r = read_line(&c, line, sizeof(line), APPROVAL_TIMEOUT_MS);
+        pairing_code = -1;
+    } else if (!strncmp(line, "ERR", 3)) {
+        set_status("%s", TR("Agent du Mac trop ancien : le mettre à jour avec l'assistant AirVita",
+                            "The Mac agent is too old: update it with the AirVita installer"));
+        goto out;
     }
     if (r <= 0) goto io_error;
     if (!strncmp(line, "DENIED", 6)) {
-        set_status(TR("Refusé sur le Mac (supprimer tokens.txt sur le Mac pour redemander)", "Refused on the Mac (delete tokens.txt on the Mac to ask again)"));
+        set_status("%s", TR("Refusé sur le Mac (l'assistant AirVita gère les Vitas autorisées)",
+                            "Refused on the Mac (the AirVita installer manages the allowed Vitas)"));
         goto out;
     }
     if (strncmp(line, "OK", 2)) {
@@ -745,6 +787,11 @@ static int worker(SceSize args, void *argp)
 /* ------------------------------------------------------------------ */
 /* public API                                                         */
 /* ------------------------------------------------------------------ */
+
+int mac_remote_get_pairing_code(void)
+{
+    return pairing_code;
+}
 
 int mac_remote_init(const char *device_name, const char *token, const char *mac_ip, int port)
 {

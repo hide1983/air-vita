@@ -21,6 +21,7 @@ import AppKit
 import Darwin
 import CoreWLAN
 import CoreLocation
+import CryptoKit
 
 // MARK: - Language (French / English, can be changed at any time)
 
@@ -800,7 +801,7 @@ enum PadFlasher {
         return text
     }
 
-    /// adapters answering "AVPAD? 1" on the Wi-Fi (as the Vita looks for them)
+    /// adapters answering "AVPAD? 2" on the Wi-Fi (as the Vita looks for them)
     static func findOnNetwork(seconds: Double = 3.0) -> [(ip: String, name: String, state: String)] {
         let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard s >= 0 else { return [] }
@@ -814,7 +815,7 @@ enum PadFlasher {
         for net in VitaScanner.localNetworks() where net.mask != 0xFFFF_FFFF {
             targets.append(net.ip | ~net.mask)
         }
-        let probe = Array("AVPAD? 1\n".utf8)
+        let probe = Array("AVPAD? 2\n".utf8)
         func send(to ip: UInt32) {
             var a = sockaddr_in()
             a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -845,10 +846,17 @@ enum PadFlasher {
             guard n > 0 else { continue }
             let text = String(decoding: buf[0..<n], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             let ip = VitaScanner.ipString(UInt32(bigEndian: from.sin_addr.s_addr))
-            if text.hasPrefix("AVPAD! 1 ") {
-                // "AVPAD! 1 <port> <name>"
+            if text.hasPrefix("AVPAD! 2 ") {
+                // "AVPAD! 2 <port> <paired> <name>"
+                let parts = text.split(separator: " ", maxSplits: 4).map(String.init)
+                let name = parts.count > 4 ? parts[4] : "AirVita Pad"
+                if name.hasSuffix("(Mac)") { continue }   // a Mac's virtual controller (airvita-vpad), not a board
+                found[ip] = (name, found[ip]?.state ?? (parts.count > 3 && parts[3] == "0" ? L("pas encore appairé", "not paired yet") : ""))
+            } else if text.hasPrefix("AVPAD! 1 ") {
+                // older firmware: "AVPAD! 1 <port> <name>"
                 let parts = text.split(separator: " ", maxSplits: 3).map(String.init)
-                found[ip] = (parts.count > 3 ? parts[3] : "AirVita Pad", found[ip]?.state ?? "")
+                found[ip] = (parts.count > 3 ? parts[3] : "AirVita Pad",
+                             L("programme trop ancien : reprogrammer la carte", "old firmware: program the board again"))
             } else if text.hasPrefix("AVPAD") {
                 found[ip] = (found[ip]?.name ?? "AirVita Pad", text)
             }
@@ -1068,6 +1076,7 @@ final class InstallerModel: ObservableObject {
     @Published var macDone = false
     @Published var agentRunning = false
     @Published var errorText: String?
+    @Published var approvedVitas: [ApprovedVita] = []
 
     // options
     /// the old Bluetooth plugin was removed: the Vita must restart
@@ -1118,6 +1127,7 @@ final class InstallerModel: ObservableObject {
     let resources = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
     var vpk: URL { resources.appendingPathComponent("AirVita.vpk") }
     var agent: URL { resources.appendingPathComponent("airvita-agent") }
+    var virtualPad: URL { resources.appendingPathComponent("airvita-vpad") }
     var remotePlugin: URL { resources.appendingPathComponent(RemotePlay.pluginName) }
     var padFirmware: URL { resources.appendingPathComponent("airvita_pad.bin") }
     var esptool: URL { resources.appendingPathComponent("esptool/esptool") }
@@ -1707,6 +1717,14 @@ final class InstallerModel: ObservableObject {
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dest.path)
             // a downloaded app marks its files as "from the Internet": launchd would refuse them
             _ = await runProcess("/usr/bin/xattr", ["-d", "com.apple.quarantine", dest.path])
+            // virtual controller (optional: macOS runs it only with Apple's authorization)
+            let vpadDest = self.agentDir.appendingPathComponent("airvita-vpad")
+            try? fm.removeItem(at: vpadDest)
+            if fm.fileExists(atPath: self.virtualPad.path) {
+                try fm.copyItem(at: self.virtualPad, to: vpadDest)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: vpadDest.path)
+                _ = await runProcess("/usr/bin/xattr", ["-d", "com.apple.quarantine", vpadDest.path])
+            }
 
             let logFile = logs.appendingPathComponent("airvita-agent.log").path
             let plist: [String: Any] = [
@@ -1741,6 +1759,7 @@ final class InstallerModel: ObservableObject {
             _ = await runProcess("/bin/launchctl", ["bootout", "\(self.guiDomain)/com.airvita.agent"])
             try? FileManager.default.removeItem(at: self.plistURL)
             try? FileManager.default.removeItem(at: self.agentDir.appendingPathComponent("airvita-agent"))
+            try? FileManager.default.removeItem(at: self.agentDir.appendingPathComponent("airvita-vpad"))
             await self.refreshAgentState()
             self.macDone = false
             self.say(L("Agent désinstallé (apps.txt et autorisations gardés)", "Agent removed (apps.txt and approvals kept)"))
@@ -1758,6 +1777,32 @@ final class InstallerModel: ObservableObject {
     }
 
     var appsFile: URL { agentDir.appendingPathComponent("apps.txt") }
+    var tokensFile: URL { agentDir.appendingPathComponent("tokens.txt") }
+
+    /// tokens.txt: "<key, 32 hex> <vita name> (<ip>)", one line per Vita allowed by the agent
+    func loadApprovedVitas() {
+        guard let text = try? String(contentsOf: tokensFile, encoding: .utf8) else {
+            approvedVitas = []
+            return
+        }
+        approvedVitas = text.components(separatedBy: .newlines).compactMap { ApprovedVita(line: $0) }
+    }
+
+    /// The agent and the Mac's virtual controller read tokens.txt each time: removal is immediate.
+    func removeApprovedVita(_ vita: ApprovedVita) {
+        guard let text = try? String(contentsOf: tokensFile, encoding: .utf8) else { return }
+        let kept = text.components(separatedBy: .newlines).filter { line in
+            !line.isEmpty && ApprovedVita(line: line)?.key.lowercased() != vita.key.lowercased()
+        }
+        do {
+            try (kept.joined(separator: "\n") + (kept.isEmpty ? "" : "\n")).write(to: tokensFile, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokensFile.path)
+            say(L("« \(vita.name) » n'est plus autorisée sur ce Mac.", "\"\(vita.name)\" is no longer allowed on this Mac."))
+        } catch {
+            say(L("tokens.txt : \(error.localizedDescription)", "tokens.txt: \(error.localizedDescription)"))
+        }
+        loadApprovedVitas()
+    }
 
     func icon(for path: String) -> NSImage {
         if let cached = iconCache[path] { return cached }
@@ -2043,6 +2088,95 @@ struct VitaPage: View {
     }
 }
 
+/// A Vita allowed by the agent (a line of tokens.txt). The key stays on disk:
+/// only its pairing code is shown, the one the Vita and the Mac showed when pairing.
+struct ApprovedVita: Identifiable {
+    let key: String
+    let name: String
+    let ip: String
+    var id: String { key }
+
+    init?(line: String) {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 32, !t.hasPrefix("#") else { return nil }
+        let k = String(t.prefix(32))
+        guard k.allSatisfy({ $0.isHexDigit }) else { return nil }
+        key = k
+        var rest = t.dropFirst(32).trimmingCharacters(in: .whitespaces)
+        var address = ""
+        if rest.hasSuffix(")"), let open = rest.range(of: " (", options: .backwards) {
+            address = String(rest[open.upperBound..<rest.index(before: rest.endIndex)])
+            rest = String(rest[..<open.lowerBound])
+        }
+        name = rest.isEmpty ? "PS Vita" : rest
+        ip = address
+    }
+
+    /// same as common/avsec.c: SHA-256("AirVita-code" | key)[0..4] mod 1000000
+    var pairingCode: String {
+        var bytes = [UInt8]()
+        var i = key.startIndex
+        while i < key.endIndex {
+            let j = key.index(i, offsetBy: 2)
+            bytes.append(UInt8(key[i..<j], radix: 16) ?? 0)
+            i = j
+        }
+        let digest = Array(SHA256.hash(data: Array("AirVita-code".utf8) + bytes))
+        let v = (UInt32(digest[0]) << 24 | UInt32(digest[1]) << 16 | UInt32(digest[2]) << 8 | UInt32(digest[3])) % 1_000_000
+        return String(format: "%03u %03u", v / 1000, v % 1000)
+    }
+}
+
+struct ApprovedVitasBox: View {
+    @EnvironmentObject var model: InstallerModel
+    @State private var toRemove: ApprovedVita?
+
+    var body: some View {
+        GroupBox(L("Vitas autorisées", "Allowed Vitas")) {
+            VStack(alignment: .leading, spacing: 8) {
+                LT("Les PS Vita qui peuvent piloter ce Mac et s'en servir de manette. Retire celles que tu ne reconnais pas : elles devront être autorisées de nouveau, avec le code affiché sur les deux écrans.", "The PS Vitas that can control this Mac and use it as a controller. Remove the ones you do not recognize: they will have to be allowed again, with the code shown on both screens.")
+                    .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.approvedVitas.isEmpty {
+                    LT("Aucune Vita autorisée pour l'instant.", "No Vita allowed yet.").font(.caption).foregroundColor(.secondary)
+                }
+                ForEach(model.approvedVitas) { vita in
+                    HStack {
+                        Image(systemName: "gamecontroller")
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(vita.name).bold()
+                            Text(L("code \(vita.pairingCode)", "code \(vita.pairingCode)") + (vita.ip.isEmpty ? "" : " · \(vita.ip)"))
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button(L("Retirer", "Remove")) { toRemove = vita }
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button(L("Actualiser", "Refresh")) { model.loadApprovedVitas() }
+                }
+                LT("L'adaptateur ESP32 garde sa propre Vita : pour qu'il l'oublie, maintiens le bouton BOOT 3 s.", "The ESP32 adapter keeps its own Vita: to make it forget it, hold the BOOT button 3 s.")
+                    .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
+        .onAppear { model.loadApprovedVitas() }
+        .confirmationDialog(L("Retirer « \(toRemove?.name ?? "") » ?", "Remove \"\(toRemove?.name ?? "")\"?"),
+                            isPresented: Binding(get: { toRemove != nil }, set: { if !$0 { toRemove = nil } })) {
+            Button(L("Retirer", "Remove"), role: .destructive) {
+                if let v = toRemove { model.removeApprovedVita(v) }
+                toRemove = nil
+            }
+            Button(L("Annuler", "Cancel"), role: .cancel) { toRemove = nil }
+        } message: {
+            LT("Cette Vita ne pourra plus piloter ce Mac ni s'en servir de manette, jusqu'à une nouvelle autorisation.", "This Vita will no longer control this Mac or use it as a controller, until it is allowed again.")
+        }
+    }
+}
+
 struct MacPage: View {
     @EnvironmentObject var model: InstallerModel
 
@@ -2076,13 +2210,14 @@ struct MacPage: View {
                     Button(L("Afficher l'agent dans le Finder", "Show the agent in the Finder")) { model.revealAgentInFinder() }
                         .disabled(!model.macDone)
                 }
-                LT("La première fois que la Vita se connecte, le Mac affiche aussi une fenêtre « AirVita » : clique sur Autoriser.", "The first time the Vita connects, the Mac also shows an \"AirVita\" window: click Allow.")
+                LT("La première fois que la Vita se connecte, le Mac affiche aussi une fenêtre « AirVita » avec un code : clique sur Autoriser seulement si la Vita affiche le même code.", "The first time the Vita connects, the Mac also shows an \"AirVita\" window with a code: click Allow only if the Vita shows the same code.")
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
+        ApprovedVitasBox()
         GroupBox(L("Applications favorites", "Favorite applications")) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {

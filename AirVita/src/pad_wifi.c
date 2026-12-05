@@ -19,6 +19,8 @@
 #include <psp2/kernel/threadmgr.h>
 
 #include "pad_wifi.h"
+#include "avsec.h"
+#include "vita_compat.h"
 #include "i18n.h"
 #include "log.h"
 
@@ -30,22 +32,16 @@
 #define RESEND_US             10000ULL
 #define SENDER_TICK_US        2000
 
-typedef struct __attribute__((packed)) {
-    char magic[4];        /* "AVP1" */
-    uint32_t seq;
-    uint8_t token[16];
-    uint32_t buttons;
-    uint8_t lx, ly, rx, ry;
-    uint8_t touch;
-    uint8_t flags;        /* bit 0: active */
-    uint16_t reserved;
-} pad_packet_t;
-
-_Static_assert(sizeof(pad_packet_t) == 36, "pad packet layout");
+/* signed packets, version 2 (common/avsec.h) */
+typedef avsec_pad_packet_t pad_packet_t;
 
 static int sock = -1;
-static uint8_t token[16];
-static uint32_t seq;
+static uint8_t key[AVSEC_KEY_LEN], key_id[AVSEC_ID_LEN];
+static int have_key;
+static uint32_t seq, session;
+static int old_adapter;            /* answers "AVPAD! 1": firmware to update, nothing sent to it */
+static int adapter_paired = 1;     /* last pairing state the adapter told us */
+static uint64_t last_key_us;
 
 static struct sockaddr_in pad_addr;
 static int found;
@@ -68,14 +64,6 @@ static unsigned int packets_sent, send_errors;
 
 static uint64_t now_us(void) { return sceKernelGetProcessTimeWide(); }
 
-static int hexval(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 static void set_nonblocking(int fd)
 {
 #ifdef SO_NBIO
@@ -89,12 +77,12 @@ static void set_nonblocking(int fd)
 
 int pad_wifi_init(const char *token_hex, const char *pad_ip)
 {
-    memset(token, 0, sizeof(token));
-    for (int i = 0; token_hex && i < 16 && token_hex[i * 2] && token_hex[i * 2 + 1]; i++) {
-        int hi = hexval(token_hex[i * 2]), lo = hexval(token_hex[i * 2 + 1]);
-        if (hi < 0 || lo < 0) break;
-        token[i] = (uint8_t) (hi << 4 | lo);
-    }
+    have_key = token_hex && strlen(token_hex) >= AVSEC_KEY_LEN * 2 && avsec_unhex(token_hex, key, sizeof(key)) == 0;
+    if (have_key) avsec_id(key, key_id);
+    else LOG("pad: no valid agent_token, the controller cannot be paired");
+    /* a new session each launch: the receivers drop replayed packets */
+    if (airvita_random_bytes(&session, sizeof(session)) != 0 || !session)
+        session = (uint32_t) sceKernelGetProcessTimeWide() | 1;
     have_fixed_ip = pad_ip && pad_ip[0] && inet_pton(AF_INET, pad_ip, &fixed_ip) == 1;
 
     sock = socket(AF_INET, SOCK_DGRAM, 0);
@@ -114,7 +102,7 @@ int pad_wifi_init(const char *token_hex, const char *pad_ip)
     bind(sock, (struct sockaddr *) &any, sizeof(any));
 
     memset(&cur, 0, sizeof(cur));
-    memcpy(cur.magic, "AVP1", 4);
+    memcpy(cur.magic, "AVP2", 4);
     cur.lx = cur.ly = cur.rx = cur.ry = 128;
 
     sender_run = 1;
@@ -143,10 +131,10 @@ void pad_wifi_fini(void)
         /* leave the controller released on the Mac */
         pad_packet_t p;
         memset(&p, 0, sizeof(p));
-        memcpy(p.magic, "AVP1", 4);
+        memcpy(p.magic, "AVP2", 4);
         p.lx = p.ly = p.rx = p.ry = 128;
         p.touch = cur.touch & 0xC0;
-        if (found) {
+        if (found && !old_adapter) {
             send_state(&p);
             send_state(&p);
         }
@@ -159,12 +147,14 @@ void pad_wifi_rediscover(void)
 {
     found = 0;
     rejected = 0;
+    old_adapter = 0;
+    adapter_paired = 1;
     last_discovery_us = 0;
 }
 
 static void send_discovery(void)
 {
-    static const char probe[] = "AVPAD? 1\n";
+    static const char probe[] = "AVPAD? 2\n";
     struct sockaddr_in to;
     memset(&to, 0, sizeof(to));
     to.sin_family = AF_INET;
@@ -179,8 +169,13 @@ static void handle_message(char *buf, const struct sockaddr_in *from)
     char ip[32];
     inet_ntop(AF_INET, &from->sin_addr, ip, sizeof(ip));
 
-    int port = 0, off = 0;
-    if (sscanf(buf, "AVPAD! 1 %d %n", &port, &off) >= 1 && port > 0 && port < 65536) {
+    int version = 0, port = 0, paired = 1, off = 0;
+    if (sscanf(buf, "AVPAD! %d %d %n", &version, &port, &off) >= 2 && port > 0 && port < 65536) {
+        if (version >= 2) {
+            /* "AVPAD! 2 <port> <paired> <name>" */
+            int off2 = 0;
+            if (sscanf(buf + off, "%d %n", &paired, &off2) >= 1) off += off2;
+        }
         int changed = !found || pad_addr.sin_addr.s_addr != from->sin_addr.s_addr ||
                       pad_addr.sin_port != htons(port);
         memset(&pad_addr, 0, sizeof(pad_addr));
@@ -192,16 +187,21 @@ static void handle_message(char *buf, const struct sockaddr_in *from)
         snprintf(pad_ip_str, sizeof(pad_ip_str), "%s", ip);
         pthread_mutex_unlock(&state_lock);
         found = 1;
+        old_adapter = version < 2;
+        adapter_paired = paired;
         last_status_us = now_us();
-        if (changed) LOG("pad: adapter \"%s\" at %s:%d", pad_name, ip, port);
-    } else if (!strncmp(buf, "AVPAD+ 1", 8)) {
+        if (changed) LOG("pad: adapter \"%s\" at %s:%d (protocol %d%s)", pad_name, ip, port, version,
+                         old_adapter ? ", firmware to update" : paired ? "" : ", not paired yet");
+    } else if (!strncmp(buf, "AVPAD+ ", 7)) {
         const char *u = strstr(buf, "usb=");
         int usb = u ? atoi(u + 4) : 0;
         if (usb != usb_ok) LOG("pad: adapter USB %s", usb ? "connected to the Mac" : "not connected");
         usb_ok = usb;
+        const char *pp = strstr(buf, "paired=");
+        if (pp) adapter_paired = atoi(pp + 7);
         rejected = 0;
         last_status_us = now_us();
-    } else if (!strncmp(buf, "AVPAD- 1", 8)) {
+    } else if (!strncmp(buf, "AVPAD- ", 7)) {
         if (!rejected) LOG("pad: the adapter is paired with another Vita");
         rejected = 1;
         last_status_us = now_us();
@@ -221,11 +221,24 @@ static void poll_incoming(void)
     }
 }
 
+/* a new adapter learns this Vita's key (local network only, once: it keeps the first one) */
+static void send_key(void)
+{
+    char key_hex[AVSEC_KEY_LEN * 2 + 1], msg[64];
+    avsec_hex(key, sizeof(key), key_hex);
+    int n = snprintf(msg, sizeof(msg), "AVKEY 2 %s\n", key_hex);
+    sendto(sock, msg, n, 0, (struct sockaddr *) &pad_addr, sizeof(pad_addr));
+    LOG("pad: pairing the adapter with this Vita");
+}
+
 static void send_state(const pad_packet_t *st)
 {
     pad_packet_t p = *st;
+    memcpy(p.magic, "AVP2", 4);
     p.seq = ++seq;
-    memcpy(p.token, token, sizeof(token));
+    p.session = session;
+    memcpy(p.id, key_id, sizeof(key_id));
+    avsec_packet_sign(key, (uint8_t *) &p);
     if (sendto(sock, &p, sizeof(p), 0, (struct sockaddr *) &pad_addr, sizeof(pad_addr)) == (int) sizeof(p)) {
         packets_sent++;
     } else if (send_errors++ < 5) {
@@ -244,7 +257,11 @@ static void network_tick(uint64_t *last_send_us)
         last_discovery_us = now;
         send_discovery();
     }
-    if (!found) return;
+    if (!found || old_adapter || !have_key) return;
+    if (!adapter_paired && now - last_key_us >= DISCOVERY_INTERVAL_US) {
+        last_key_us = now;
+        send_key();
+    }
 
     pthread_mutex_lock(&state_lock);
     pad_packet_t st = cur;
@@ -274,7 +291,7 @@ void pad_wifi_submit(uint32_t buttons, uint32_t sticks, uint8_t touch_buttons, i
 
     pad_packet_t p;
     memset(&p, 0, sizeof(p));
-    memcpy(p.magic, "AVP1", 4);
+    memcpy(p.magic, "AVP2", 4);
     p.buttons = active ? buttons : 0;
     p.lx = active ? (uint8_t) sticks : 128;
     p.ly = active ? (uint8_t) (sticks >> 8) : 128;
@@ -298,7 +315,7 @@ void pad_wifi_submit(uint32_t buttons, uint32_t sticks, uint8_t touch_buttons, i
 
 int pad_wifi_ready(void)
 {
-    return sock >= 0 && found && !rejected && usb_ok && now_us() - last_status_us <= STATUS_TIMEOUT_US;
+    return sock >= 0 && found && !old_adapter && !rejected && usb_ok && now_us() - last_status_us <= STATUS_TIMEOUT_US;
 }
 
 void pad_wifi_get_status(char *out, int out_len)
@@ -314,6 +331,10 @@ void pad_wifi_get_status(char *out, int out_len)
         snprintf(out, out_len, TR("Manette Wi-Fi : recherche de l'adaptateur AirVita Pad...", "Wi-Fi controller: looking for the AirVita Pad adapter..."));
     } else if (now_us() - last_status_us > STATUS_TIMEOUT_US) {
         snprintf(out, out_len, TR("Manette Wi-Fi : \"%s\" (%s) ne répond plus", "Wi-Fi controller: \"%s\" (%s) does not answer any more"), pad_name_c, pad_ip_c);
+    } else if (old_adapter) {
+        snprintf(out, out_len, TR("Manette Wi-Fi : \"%s\" a un programme trop ancien (le mettre à jour avec l'assistant)", "Wi-Fi controller: \"%s\" has an old firmware (update it with the installer)"), pad_name_c);
+    } else if (!have_key) {
+        snprintf(out, out_len, "%s", TR("Manette Wi-Fi : identifiant de la Vita invalide (agent_token)", "Wi-Fi controller: invalid Vita identifier (agent_token)"));
     } else if (rejected) {
         snprintf(out, out_len, TR("Manette Wi-Fi : adaptateur associé à une autre Vita (maintenir BOOT 3 s)", "Wi-Fi controller: adapter paired with another Vita (hold BOOT 3 s)"));
     } else if (!usb_ok) {

@@ -1,13 +1,16 @@
 /*
  * AirVita Pad - controller over the adapter's own Wi-Fi (see pad.h)
  *
- *   discovery, Vita -> broadcast:47821  "AVPAD? 1\n"
- *             board -> Vita             "AVPAD! 1 <data port> <name>\n"
- *   input,     Vita -> board:47820      pad_packet_t below, ~60 per second
- *   status,    board -> Vita (1 per s)  "AVPAD+ 1 usb=<0|1> paired=<0|1>\n"
- *                                    or "AVPAD- 1 other-vita\n"
- * The first Vita heard is remembered (its token, in NVS); hold BOOT 3 s to
- * forget it.
+ * Protocol version 2, signed packets (common/avsec.h):
+ *   discovery, Vita -> broadcast:47821  "AVPAD? 2\n"
+ *             board -> Vita             "AVPAD! 2 <data port> <paired 0|1> <name>\n"
+ *   pairing,   Vita -> board:47820      "AVKEY 2 <key>\n" (only while not paired)
+ *   input,     Vita -> board:47820      avsec_pad_packet_t, ~100 per second
+ *   status,    board -> Vita (1 per s)  "AVPAD+ 2 usb=<0|1> paired=<0|1>\n"
+ *                                    or "AVPAD- 2 other-vita\n"
+ * The first Vita key received is remembered (in NVS, same place as the token
+ * of the version 1 firmware: an adapter already paired stays paired); every
+ * packet must carry that Vita's id and signature. Hold BOOT 3 s to forget it.
  *
  * Copyright (c) 2026 AirVita contributors. GPL-3.0-or-later.
  */
@@ -26,6 +29,7 @@
 #include "tusb.h"
 
 #include "avnet.h"
+#include "avsec.h"
 #include "sta.h"
 
 static const char *TAG = "AVPAD";
@@ -79,16 +83,7 @@ static const struct { uint8_t id; uint8_t size; } feature_sizes[] = {
 /* packet from the Vita                                                */
 /* ------------------------------------------------------------------ */
 
-typedef struct __attribute__((packed)) {
-    char magic[4];        /* "AVP1" */
-    uint32_t seq;
-    uint8_t token[16];
-    uint32_t buttons;     /* SceCtrl */
-    uint8_t lx, ly, rx, ry;
-    uint8_t touch;        /* rear pad zones, HOME/CAPTURE, swap options */
-    uint8_t flags;        /* bit 0: AirVita is in the foreground */
-    uint16_t reserved;
-} pad_packet_t;
+typedef avsec_pad_packet_t pad_packet_t;   /* "AVP2", signed */
 
 enum {
     VITA_SELECT = 0x0001, VITA_L3 = 0x0002, VITA_R3 = 0x0004, VITA_START = 0x0008,
@@ -106,8 +101,10 @@ enum {
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static pad_packet_t s_state;          /* last accepted packet */
 static bool s_have_state;
-static uint32_t s_last_packet_ms, s_last_seq;
-static uint8_t s_token[16];
+static uint32_t s_last_packet_ms;
+static uint8_t s_token[16];           /* the paired Vita's key */
+static uint8_t s_id[AVSEC_ID_LEN];
+static avsec_replay_t s_replay;
 static bool s_paired;
 static bool s_save_token;             /* new pairing to write (not from the Wi-Fi task) */
 static pad_peer_t s_vita;              /* where the paired Vita talks from */
@@ -152,32 +149,53 @@ static bool handle_arp(const uint8_t *f, uint16_t len)
     return true;
 }
 
+static void handle_key(const pad_peer_t *from, const uint8_t *data, uint16_t n)
+{
+    /* "AVKEY 2 <32 hex>" */
+    uint8_t key[AVSEC_KEY_LEN];
+    if (n < 8 + AVSEC_KEY_LEN * 2 || memcmp(data, "AVKEY 2 ", 8) ||
+        avsec_unhex((const char *) data + 8, key, sizeof(key))) {
+        s_packets_rejected++;
+        return;
+    }
+    if (s_paired) {
+        if (!avsec_equal(key, s_token, sizeof(key))) send_text(from, "AVPAD- 2 other-vita\n");
+        return;
+    }
+    taskENTER_CRITICAL(&s_lock);
+    memcpy(s_token, key, sizeof(key));
+    avsec_id(s_token, s_id);
+    memset(&s_replay, 0, sizeof(s_replay));
+    s_paired = true;
+    s_save_token = true;
+    taskEXIT_CRITICAL(&s_lock);
+    ESP_LOGI(TAG, "paired with a Vita (key received)");
+}
+
 static void handle_packet(const pad_peer_t *from, const uint8_t *data, uint16_t n)
 {
+    if (n >= 8 && !memcmp(data, "AVKEY ", 6)) {
+        handle_key(from, data, n);
+        return;
+    }
     pad_packet_t p;
-    if (n != sizeof(p) || memcmp(data, "AVP1", 4)) {
+    if (n != sizeof(p) || memcmp(data, "AVP2", 4)) {
         s_packets_rejected++;
         return;
     }
     memcpy(&p, data, sizeof(p));
     uint32_t now = now_ms();
-    if (!s_paired) {
-        memcpy(s_token, p.token, 16);
-        s_paired = true;
-        s_save_token = true;
-    } else if (memcmp(s_token, p.token, 16)) {
+    if (!s_paired || !avsec_equal(p.id, s_id, sizeof(s_id)) || !avsec_packet_check(s_token, data)) {
         s_packets_rejected++;
-        if (now - s_last_rejected_ms > 1000) {
+        if (s_paired && now - s_last_rejected_ms > 1000) {
             s_last_rejected_ms = now;
-            send_text(from, "AVPAD- 1 other-vita\n");
+            send_text(from, "AVPAD- 2 other-vita\n");
         }
         return;
     }
     taskENTER_CRITICAL(&s_lock);
-    bool moved = s_have_state && (s_vita.sta != from->sta || s_vita.ip != from->ip);
-    /* a new network: its sequence starts again, accept it at once */
-    bool fresh = !s_have_state || moved || now - s_last_packet_ms > PAD_FAILSAFE_MS ||
-                 (int32_t) (p.seq - s_last_seq) > 0;
+    bool fresh = avsec_replay_accept(&s_replay, p.session, p.seq);
+    bool moved = fresh && s_have_state && (s_vita.sta != from->sta || s_vita.ip != from->ip);
     if (fresh) {
         if (s_have_state && !moved && now - s_last_packet_ms > 100) {
             uint32_t gap = now - s_last_packet_ms;
@@ -186,7 +204,6 @@ static void handle_packet(const pad_peer_t *from, const uint8_t *data, uint16_t 
         }
         s_state = p;
         s_have_state = true;
-        s_last_seq = p.seq;
         s_last_packet_ms = now;
         s_vita = *from;
         s_packets_ok++;
@@ -198,9 +215,10 @@ static void handle_packet(const pad_peer_t *from, const uint8_t *data, uint16_t 
 void pad_message(const pad_peer_t *from, const uint8_t *data, uint16_t n, bool discovery)
 {
     if (discovery) {
-        if (n >= 8 && !memcmp(data, "AVPAD? 1", 8)) {
-            char reply[64];
-            snprintf(reply, sizeof(reply), "AVPAD! 1 %d %s\n", AVNET_PAD_DATA_PORT, sta_pad_name());
+        if (n >= 7 && !memcmp(data, "AVPAD? ", 7)) {
+            char reply[80];
+            snprintf(reply, sizeof(reply), "AVPAD! 2 %d %d %s\n", AVNET_PAD_DATA_PORT, s_paired ? 1 : 0,
+                     sta_pad_name());
             send_text(from, reply);
         }
         return;
@@ -419,7 +437,7 @@ static void pad_task(void *arg)
         if (have && now - last_status_ms >= 1000) {
             last_status_ms = now;
             char text[64];
-            snprintf(text, sizeof(text), "AVPAD+ 1 usb=%d paired=%d\n", tud_mounted() ? 1 : 0, s_paired ? 1 : 0);
+            snprintf(text, sizeof(text), "AVPAD+ 2 usb=%d paired=%d\n", tud_mounted() ? 1 : 0, s_paired ? 1 : 0);
             send_text(&vita, text);
         }
 
@@ -430,6 +448,7 @@ static void pad_task(void *arg)
                 s_paired = false;
                 taskENTER_CRITICAL(&s_lock);
                 s_have_state = false;
+                memset(&s_replay, 0, sizeof(s_replay));
                 taskEXIT_CRITICAL(&s_lock);
                 if (nvs) { nvs_erase_key(nvs, "token"); nvs_commit(nvs); }
                 ESP_LOGI(TAG, "paired Vita forgotten");
@@ -473,6 +492,7 @@ void pad_init(void)
         s_paired = nvs_get_blob(nvs, "token", s_token, &n) == ESP_OK && n == 16;
         nvs_close(nvs);
     }
+    if (s_paired) avsec_id(s_token, s_id);
     gpio_config_t io = {
         .pin_bit_mask = 1ULL << PAD_RESET_GPIO,
         .mode = GPIO_MODE_INPUT,

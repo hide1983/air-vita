@@ -68,4 +68,20 @@ uint32_t airvita_vita_display(const char *hint, uint32_t *mirror_of);
 /* "airvita-agent --displays": "IDS <id>,<id>,...", every online display */
 int airvita_displays_main(void);
 
+/*
+ * airvita-menubar.m: icon in the menu bar (allowed Vitas, forget one, log).
+ * Runs the application on the main thread and never returns.
+ */
+typedef struct {
+    const char *tokens_path;
+    const char *data_dir;
+    const char *log_path;
+    int (*lang_en)(void);
+    /* removes a Vita from tokens.txt (key: 32 hex), or every Vita (NULL); 0 on success */
+    int (*forget)(const char *key_hex);
+    /* one short line about the virtual controller (airvita-vpad) */
+    void (*status)(char *out, size_t len);
+} airvita_menubar_t;
+void airvita_menubar_run(const airvita_menubar_t *cfg);
+
 #endif

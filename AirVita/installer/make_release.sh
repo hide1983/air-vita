@@ -13,6 +13,13 @@
 #   DEPS=ON|OFF           étape 0 : vérifier et installer ce qui manque (VitaSDK,
 #                         paquets vdpm, cmake, outils d'Apple)                [ON]
 #   DEPS_YES=1            répondre oui tout seul (installer VitaSDK), pour la CI [0]
+#   SIGN_ID=...           certificat de signature (empreinte ou nom)  [Developer ID trouvé, sinon -]
+#   NOTARIZE=ON|OFF       notarisation Apple si Developer ID                  [ON]
+#   NOTARY_PROFILE=...    profil créé avec notarytool store-credentials       [airvita]
+#   NOTARY_APPLE_ID, NOTARY_PASSWORD, NOTARY_TEAM_ID : à la place du profil
+#                         (GitHub Actions : secrets du dépôt)
+#   VPAD=ON|OFF           manette virtuelle du Mac (airvita-vpad), en attente
+#                         de l'autorisation d'Apple                           [OFF]
 #
 # Builds everything (AirVita, controller plugins, Mac agent, installer) and makes
 # "Installer AirVita.app" + a .zip to share. Same options as above.
@@ -239,8 +246,17 @@ fi
 step "4/6 $(t "Agent du Mac" "Mac agent") (Intel + Apple Silicon)"
 /usr/bin/xcrun clang -O2 -Wall -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 \
     -o "$WORK/airvita-agent" \
-    "$AIRVITA/mac-agent/airvita-agent.c" "$AIRVITA/mac-agent/airvita-window.m" "$AIRVITA/mac-agent/airvita-mirror.m" "$AIRVITA/mac-agent/airvita-screens.m" \
+    -I"$AIRVITA/common" \
+    "$AIRVITA/mac-agent/airvita-agent.c" "$AIRVITA/mac-agent/airvita-window.m" "$AIRVITA/mac-agent/airvita-mirror.m" "$AIRVITA/mac-agent/airvita-screens.m" "$AIRVITA/mac-agent/airvita-menubar.m" \
+    "$AIRVITA/common/avsec.c" \
     -framework AppKit -framework ApplicationServices
+VPAD="${VPAD:-OFF}"
+[ -f "$AIRVITA/mac-agent/airvita-vpad.m" ] || VPAD=OFF
+if [ "$VPAD" = ON ]; then
+    /usr/bin/xcrun clang -O2 -Wall -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 \
+        -I"$AIRVITA/common" -o "$WORK/airvita-vpad" "$AIRVITA/mac-agent/airvita-vpad.m" "$AIRVITA/common/avsec.c" \
+        -framework Foundation -framework IOKit
+fi
 
 step "5/6 $(t "Assistant d'installation" "Installer")"
 SWIFT_SRC="$HERE/AirVitaInstaller.swift"
@@ -257,6 +273,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$WORK/installer" "$APP/Contents/MacOS/Installer AirVita"
 cp "$VPK" "$APP/Contents/Resources/AirVita.vpk"
 cp "$WORK/airvita-agent" "$APP/Contents/Resources/"
+[ "$VPAD" = ON ] && cp "$WORK/airvita-vpad" "$APP/Contents/Resources/"
 cp "$AIRVITA/remote-pad/build/airvita_remote_pad.suprx" "$APP/Contents/Resources/"
 if [ -n "$PAD_BIN" ]; then
     cp "$PAD_BIN" "$APP/Contents/Resources/airvita_pad.bin"
@@ -320,16 +337,74 @@ if [ -f "$ICON_SRC" ]; then
     iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null || { t "(icône non créée)" "(icon not made)"; echo; }
 fi
 
-codesign --force -s - "$APP/Contents/Resources/airvita-agent"
-if [ -d "$APP/Contents/Resources/esptool" ]; then
-    # every program inside esptool's folder, so that macOS lets it run
-    find "$APP/Contents/Resources/esptool" -type f -perm -u+x -exec codesign --force -s - {} \; 2>/dev/null || true
+# --- signature ---------------------------------------------------------------
+# SIGN_ID : identité de signature (empreinte ou nom). Par défaut, le premier
+# certificat « Developer ID Application » valide du trousseau, sinon ad hoc (-).
+# NOTARIZE=ON|OFF : envoyer à Apple (profil notarytool NOTARY_PROFILE, « airvita »).
+if [ -z "${SIGN_ID:-}" ]; then
+    SIGN_ID=$(security find-identity -v -p codesigning 2>/dev/null \
+        | awk '/Developer ID Application/ { print $2; exit }')
 fi
-codesign --force --deep -s - "$APP"
+SIGN_ID="${SIGN_ID:--}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-airvita}"
+if [ -n "${NOTARY_APPLE_ID:-}" ] && [ -n "${NOTARY_PASSWORD:-}" ] && [ -n "${NOTARY_TEAM_ID:-}" ]; then
+    NOTARY_AUTH=(--apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "$NOTARY_TEAM_ID")
+else
+    NOTARY_AUTH=(--keychain-profile "$NOTARY_PROFILE")
+fi
+if [ "$SIGN_ID" = - ]; then
+    t "Signature ad hoc (pas de certificat Developer ID) : macOS avertira les utilisateurs." \
+      "Ad hoc signature (no Developer ID certificate): macOS will warn users."; echo
+    SIGN_OPTS=(--force -s -)
+else
+    t "Signature Developer ID : $SIGN_ID" "Developer ID signature: $SIGN_ID"; echo
+    SIGN_OPTS=(--force --timestamp --options runtime -s "$SIGN_ID")
+fi
+sign() { codesign "${SIGN_OPTS[@]}" "$@"; }
+
+sign "$APP/Contents/Resources/airvita-agent"
+# virtual controller: needs Apple's virtual HID authorization (or SIP/AMFI off),
+# otherwise macOS stops it at launch and the agent uses the adapter only
+if [ "$VPAD" = ON ]; then
+    sign --entitlements "$AIRVITA/mac-agent/airvita-vpad.entitlements" "$APP/Contents/Resources/airvita-vpad"
+fi
+if [ -d "$APP/Contents/Resources/esptool" ]; then
+    # every Mach-O program or library inside esptool's folder
+    find "$APP/Contents/Resources/esptool" -type f | while read -r f; do
+        if file -b "$f" | grep -q Mach-O; then sign "$f"; fi
+    done
+fi
+sign --entitlements "$HERE/installer.entitlements" "$APP"
+codesign --verify --strict --deep "$APP" || { t "signature invalide" "invalid signature"; echo; exit 1; }
 
 ZIP="$OUT/Installer-AirVita-$VERSION.zip"
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"
+
+# --- notarisation ------------------------------------------------------------
+if [ "$SIGN_ID" != - ] && [ "${NOTARIZE:-ON}" = ON ]; then
+    step "$(t "Notarisation Apple (quelques minutes)" "Apple notarization (a few minutes)")"
+    if xcrun notarytool submit "$ZIP" "${NOTARY_AUTH[@]}" --wait \
+            --output-format plist > "$OUT/notary.plist"; then
+        STATUS=$(/usr/libexec/PlistBuddy -c 'Print :status' "$OUT/notary.plist" 2>/dev/null || true)
+        SUB_ID=$(/usr/libexec/PlistBuddy -c 'Print :id' "$OUT/notary.plist" 2>/dev/null || true)
+    else
+        STATUS=error
+    fi
+    if [ "$STATUS" = Accepted ]; then
+        xcrun stapler staple "$APP"
+        rm -f "$ZIP"
+        ditto -c -k --keepParent "$APP" "$ZIP"
+        spctl -a -vv -t exec "$APP" || true
+        t "Notarisation acceptée." "Notarization accepted."; echo
+    else
+        t "Notarisation refusée ou impossible ($STATUS). Détails :" "Notarization rejected or failed ($STATUS). Details:"; echo
+        [ -z "${SUB_ID:-}" ] || xcrun notarytool log "$SUB_ID" "${NOTARY_AUTH[@]}"
+        t "(profil absent ? xcrun notarytool store-credentials $NOTARY_PROFILE ...)" \
+          "(missing profile? xcrun notarytool store-credentials $NOTARY_PROFILE ...)"; echo
+        exit 1
+    fi
+fi
 rm -rf "$WORK"
 
 step "$(t "Terminé" "Done")"

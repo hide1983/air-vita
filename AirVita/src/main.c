@@ -1185,6 +1185,28 @@ static void draw_stream_hud(vita2d_pgf *font, unsigned int frames_since_start, u
     }
 }
 
+/* first pairing with the Mac: the code in big, over whatever page is shown */
+static void draw_pairing(vita2d_pgf *font, int code)
+{
+    char digits[16];
+    snprintf(digits, sizeof(digits), "%03d %03d", code / 1000, code % 1000);
+    vita2d_draw_rectangle(0, 0, UI_W, UI_H, RGBA8(2, 6, 23, 190));
+    ui_round_rect(170, 96, 620, 352, 24, UI_CARD);
+    ui_round_rect(170, 96, 620, 6, 3, UI_ACCENT);
+    ui_text_centered(font, 170, 620, 150, 0.95f, UI_TEXT, TR("Appairage avec le Mac", "Pairing with the Mac"));
+    ui_text_centered(font, 170, 620, 184, 0.62f, UI_MUTED, TR("Code d'appairage", "Pairing code"));
+    float scale = 3.2f;
+    int w = ui_text_width(font, scale, digits);
+    ui_round_rect(230, 206, 500, 108, 18, UI_TILE);
+    ui_text_bold(font, 480 - w / 2, 292, scale, UI_CYAN, digits);
+    ui_text_wrap(font, 200, 352, 560, 26, 0.66f, UI_TEXT,
+                 TR("Clique sur « Autoriser » sur le Mac seulement s'il affiche exactement ce code.",
+                    "Click \"Allow\" on the Mac only if it shows exactly this code."), 1, 2);
+    unsigned int pulse = 120 + (ui_tick() * 4) % 120;
+    ui_text_centered(font, 170, 620, 424, 0.58f, ui_alpha(UI_MUTED, pulse),
+                     TR("En attente de la réponse du Mac...", "Waiting for the Mac's answer..."));
+}
+
 static void draw_message(vita2d_pgf *font, const char *title, const char *msg, int busy)
 {
     vita2d_start_drawing();
@@ -1654,6 +1676,8 @@ int main(void)
         } else if (show_overlay) {
             draw_overlay(font, ip, gate_ok, touch_buttons, exit_hold);
         }
+        int pairing = mac_remote_get_pairing_code();
+        if (pairing >= 0 && !streaming_now) draw_pairing(font, pairing);
         vita2d_end_drawing();
         vita2d_wait_rendering_done();
         vita2d_swap_buffers();

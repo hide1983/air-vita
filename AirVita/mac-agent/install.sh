@@ -22,9 +22,20 @@ if ! /usr/bin/xcrun --find clang >/dev/null 2>&1; then
 fi
 
 mkdir -p "$DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-/usr/bin/xcrun clang -O2 -Wall -fobjc-arc -o "$DIR/airvita-agent" airvita-agent.c airvita-window.m airvita-mirror.m airvita-screens.m \
+/usr/bin/xcrun clang -O2 -Wall -fobjc-arc -I../common -o "$DIR/airvita-agent" airvita-agent.c airvita-window.m airvita-mirror.m airvita-screens.m airvita-menubar.m ../common/avsec.c \
     -framework AppKit -framework ApplicationServices
 t "Compilé : $DIR/airvita-agent" "Built: $DIR/airvita-agent"
+# virtual controller: works only where macOS accepts the entitlement (Apple's
+# authorization, or SIP/AMFI off); elsewhere the agent goes on without it
+# (off by default until Apple grants it: VPAD=ON bash install.sh)
+if [ "${VPAD:-OFF}" = ON ] && [ -f airvita-vpad.m ]; then
+    /usr/bin/xcrun clang -O2 -Wall -fobjc-arc -I../common -o "$DIR/airvita-vpad" airvita-vpad.m ../common/avsec.c \
+        -framework Foundation -framework IOKit
+    codesign --force -s - --entitlements airvita-vpad.entitlements "$DIR/airvita-vpad"
+    t "Compilé : $DIR/airvita-vpad (manette virtuelle)" "Built: $DIR/airvita-vpad (virtual controller)"
+else
+    rm -f "$DIR/airvita-vpad"
+fi
 
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -2,7 +2,11 @@
  * airvita-agent - lets AirVita (PS Vita) open and quit applications on this Mac.
  *
  *   TCP 47800 : one text command per line
- *       HELLO 1 <token> <vita name>  -> OK <mac name> | DENIED
+ *       HELLO 2 <id> <vita name>     (secure pairing, see common/avsec.h)
+ *           known Vita: -> CHAL <nonce>, <- AUTH <hmac>  -> OK <mac name> | DENIED
+ *           new Vita:   -> PAIR, <- KEY <key>, dialog showing the pairing code
+ *                                                         -> OK <mac name> | DENIED
+ *       (HELLO 1 from an older AirVita -> ERR: the key went over the network each time)
  *       LIST                         -> APP <0|1> <name> ... END
  *       OPEN <name>                  -> OK | ERR <reason>
  *       QUIT <name>                  -> OK | ERR <reason>
@@ -33,6 +37,7 @@
  *       PING                         -> PONG
  *       BYE
  *   UDP 47801 : discovery, "AIRVITA? 1" -> "AIRVITA! 1 47800 <mac name>"
+ *   UDP 47820 / 47821 : virtual controller (airvita-vpad, if macOS allows it)
  *
  * Only the applications listed in
  *   ~/Library/Application Support/AirVita/apps.txt
@@ -71,6 +76,7 @@
 #endif
 
 #include "airvita-window.h"
+#include "avsec.h"
 
 extern char **environ;
 
@@ -232,17 +238,21 @@ static void first_line(char *s)
     trim(s);
 }
 
-static int ask_user(const char *vita_name, const char *ip)
+static int ask_user(const char *vita_name, const char *ip, unsigned code)
 {
     int en = mac_lang_en();
     const char *deny = TRL(en, "Refuser", "Deny"), *allow = TRL(en, "Autoriser", "Allow");
     char msg[400], out[256], script[400], expect[64];
     snprintf(msg, sizeof(msg),
-             TRL(en, "« %s » (%s) veut ouvrir et fermer des applications sur ce Mac.\n\n"
-                     "Seules les applications de apps.txt sont concernées. Autoriser cette PS Vita ?",
-                     "\"%s\" (%s) wants to open and quit applications on this Mac.\n\n"
-                     "Only the applications of apps.txt are concerned. Allow this PS Vita?"),
-             vita_name, ip);
+             TRL(en, "« %s » (%s) veut ouvrir et fermer des applications sur ce Mac et s'en servir de manette.\n\n"
+                     "Code d'appairage : %03u %03u\n\n"
+                     "Autoriser seulement si la PS Vita affiche exactement le même code. "
+                     "Seules les applications de apps.txt sont concernées.",
+                     "\"%s\" (%s) wants to open and quit applications on this Mac and use it as a controller.\n\n"
+                     "Pairing code: %03u %03u\n\n"
+                     "Allow only if the PS Vita shows exactly the same code. "
+                     "Only the applications of apps.txt are concerned."),
+             vita_name, ip, code / 1000, code % 1000);
     snprintf(script, sizeof(script),
              "display dialog (item 1 of argv) buttons {\"%s\", \"%s\"} "
              "default button \"%s\" cancel button \"%s\" with title \"AirVita\" "
@@ -338,23 +348,6 @@ static int load_apps(app_t *apps)
     }
     pthread_mutex_unlock(&file_lock);
     return n;
-}
-
-static int token_known(const char *token)
-{
-    int found = 0;
-    pthread_mutex_lock(&file_lock);
-    FILE *f = fopen(tokens_path, "r");
-    if (f) {
-        char line[256];
-        while (!found && fgets(line, sizeof(line), f)) {
-            if (!strncmp(line, token, TOKEN_LEN) && (line[TOKEN_LEN] == ' ' || line[TOKEN_LEN] == '\n'))
-                found = 1;
-        }
-        fclose(f);
-    }
-    pthread_mutex_unlock(&file_lock);
-    return found;
 }
 
 static void token_add(const char *token, const char *vita_name, const char *ip)
@@ -786,13 +779,6 @@ static void send_icon(client_t *c, const app_t *a, pid_t pid)
     free(data);
 }
 
-static int token_valid(const char *t)
-{
-    for (int i = 0; i < TOKEN_LEN; i++)
-        if (!isxdigit((unsigned char) t[i])) return 0;
-    return t[TOKEN_LEN] == 0 || t[TOKEN_LEN] == ' ';
-}
-
 static void sanitize_name(char *s, size_t max)
 {
     if (strlen(s) >= max) s[max - 1] = 0;
@@ -802,47 +788,143 @@ static void sanitize_name(char *s, size_t max)
     if (!s[0]) snprintf(s, max, "PS Vita");
 }
 
-/* HELLO 1 <token> <name> */
+/* key of an approved Vita, found by its id (tokens.txt keeps the keys); 1 if found */
+static int key_for_id(const uint8_t id[AVSEC_ID_LEN], uint8_t key[AVSEC_KEY_LEN])
+{
+    int found = 0;
+    pthread_mutex_lock(&file_lock);
+    FILE *f = fopen(tokens_path, "r");
+    if (f) {
+        char line[256];
+        while (!found && fgets(line, sizeof(line), f)) {
+            uint8_t k[AVSEC_KEY_LEN], kid[AVSEC_ID_LEN];
+            if (strlen(line) < TOKEN_LEN || avsec_unhex(line, k, sizeof(k))) continue;
+            avsec_id(k, kid);
+            if (avsec_equal(kid, id, sizeof(kid))) {
+                memcpy(key, k, sizeof(k));
+                found = 1;
+            }
+        }
+        fclose(f);
+    }
+    pthread_mutex_unlock(&file_lock);
+    return found;
+}
+
+/* menu bar "Forget": removes a Vita (key_hex) or all of them (NULL) from tokens.txt */
+static int forget_vita(const char *key_hex)
+{
+    int removed = 0, ret = -1;
+    pthread_mutex_lock(&file_lock);
+    FILE *in = fopen(tokens_path, "r");
+    char tmp_path[1300];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", tokens_path);
+    FILE *out = fopen(tmp_path, "w");
+    if (in && out) {
+        char line[256];
+        while (fgets(line, sizeof(line), in)) {
+            if (!key_hex || !strncasecmp(line, key_hex, TOKEN_LEN)) {
+                char *nl = strchr(line, '\n');
+                if (nl) *nl = 0;
+                logmsg("forgotten from the menu bar: %s", strlen(line) > TOKEN_LEN ? line + TOKEN_LEN + 1 : "?");
+                removed++;
+                continue;
+            }
+            fputs(line, out);
+        }
+    }
+    if (in) fclose(in);
+    if (out) {
+        fclose(out);
+        chmod(tmp_path, 0600);
+        if (in && rename(tmp_path, tokens_path) == 0) ret = 0;
+        else unlink(tmp_path);
+    }
+    pthread_mutex_unlock(&file_lock);
+    if (ret == 0 && !removed) logmsg("forget: nothing to remove");
+    return ret;
+}
+
+/* HELLO 2 <id> <name> (see the protocol at the top and common/avsec.h) */
 static int handshake(client_t *c, const char *line)
 {
-    char token[TOKEN_LEN + 1], name[64];
-    if (strncmp(line, "HELLO 1 ", 8) || strlen(line) < 8 + TOKEN_LEN || !token_valid(line + 8)) {
+    char name[64], id_hex[AVSEC_ID_LEN * 2 + 1], reply[160];
+    uint8_t id[AVSEC_ID_LEN], key[AVSEC_KEY_LEN];
+
+    if (!strncmp(line, "HELLO 1 ", 8)) {
+        logmsg("%s: older AirVita (no secure pairing), update it", c->ip);
+        send_str(c, "ERR update AirVita on the Vita");
+        return -1;
+    }
+    if (strncmp(line, "HELLO 2 ", 8) || strlen(line) < 8 + AVSEC_ID_LEN * 2 ||
+        avsec_unhex(line + 8, id, sizeof(id)) || (line[24] && line[24] != ' ')) {
         send_str(c, "ERR bad hello");
         return -1;
     }
-    memcpy(token, line + 8, TOKEN_LEN);
-    token[TOKEN_LEN] = 0;
-    const char *n = line + 8 + TOKEN_LEN;
+    avsec_hex(id, sizeof(id), id_hex);
+    const char *n = line + 8 + AVSEC_ID_LEN * 2;
     while (*n == ' ') n++;
     snprintf(name, sizeof(name), "%.63s", n);
     sanitize_name(name, sizeof(name));
     snprintf(c->vita_name, sizeof(c->vita_name), "%s", name);
 
-    if (!token_known(token)) {
-        pthread_mutex_lock(&dialog_lock);
-        int allowed = 0;
-        if (token_known(token)) {
-            allowed = 1;   /* approved while we were waiting for the lock */
-        } else if (!strcmp(token, last_denied) && time(NULL) - last_denied_time < 60) {
-            allowed = 0;   /* do not show the dialog again right away */
-        } else {
-            logmsg("asking the user about \"%s\" (%s)", name, c->ip);
-            allowed = ask_user(name, c->ip);
-            if (allowed) {
-                token_add(token, name, c->ip);
-            } else {
-                snprintf(last_denied, sizeof(last_denied), "%s", token);
-                last_denied_time = time(NULL);
-            }
-        }
-        pthread_mutex_unlock(&dialog_lock);
-        if (!allowed) {
-            logmsg("\"%s\" (%s) refused", name, c->ip);
+    if (key_for_id(id, key)) {
+        /* approved before: the Vita proves it has the key, which stays on the Vita */
+        uint8_t nonce[AVSEC_NONCE_LEN], expect[AVSEC_AUTH_LEN], got[AVSEC_AUTH_LEN];
+        char nonce_hex[AVSEC_NONCE_LEN * 2 + 1];
+        arc4random_buf(nonce, sizeof(nonce));
+        avsec_hex(nonce, sizeof(nonce), nonce_hex);
+        if (send_str(c, "CHAL %s", nonce_hex) < 0 || recv_line(c, reply, sizeof(reply)) <= 0) return -1;
+        avsec_auth(key, nonce, expect);
+        if (strncmp(reply, "AUTH ", 5) || strlen(reply) < 5 + AVSEC_AUTH_LEN * 2 ||
+            avsec_unhex(reply + 5, got, sizeof(got)) || !avsec_equal(expect, got, sizeof(got))) {
+            logmsg("\"%s\" (%s): wrong answer to the challenge, refused", name, c->ip);
             send_str(c, "DENIED");
             return -1;
         }
-        logmsg("\"%s\" (%s) approved", name, c->ip);
+        return send_str(c, "OK %s", mac_name);
     }
+
+    /* a new Vita: it sends its key once, the user compares the code on both screens */
+    if (send_str(c, "PAIR") < 0 || recv_line(c, reply, sizeof(reply)) <= 0) return -1;
+    uint8_t kid[AVSEC_ID_LEN];
+    if (strncmp(reply, "KEY ", 4) || strlen(reply) < 4 + TOKEN_LEN || avsec_unhex(reply + 4, key, sizeof(key))) {
+        send_str(c, "ERR bad key");
+        return -1;
+    }
+    avsec_id(key, kid);
+    if (!avsec_equal(kid, id, sizeof(kid))) {
+        send_str(c, "ERR bad key");
+        return -1;
+    }
+    char key_hex[TOKEN_LEN + 1];
+    avsec_hex(key, sizeof(key), key_hex);
+
+    pthread_mutex_lock(&dialog_lock);
+    int allowed = 0;
+    uint8_t again[AVSEC_KEY_LEN];
+    if (key_for_id(id, again)) {
+        allowed = 1;   /* approved while we were waiting for the lock */
+    } else if (!strcmp(id_hex, last_denied) && time(NULL) - last_denied_time < 60) {
+        allowed = 0;   /* do not show the dialog again right away */
+    } else {
+        unsigned code = (unsigned) avsec_code(key);
+        logmsg("asking the user about \"%s\" (%s), code %06u", name, c->ip, code);
+        allowed = ask_user(name, c->ip, code);
+        if (allowed) {
+            token_add(key_hex, name, c->ip);
+        } else {
+            snprintf(last_denied, sizeof(last_denied), "%s", id_hex);
+            last_denied_time = time(NULL);
+        }
+    }
+    pthread_mutex_unlock(&dialog_lock);
+    if (!allowed) {
+        logmsg("\"%s\" (%s) refused", name, c->ip);
+        send_str(c, "DENIED");
+        return -1;
+    }
+    logmsg("\"%s\" (%s) approved", name, c->ip);
     return send_str(c, "OK %s", mac_name);
 }
 
@@ -1263,6 +1345,98 @@ static void *udp_thread(void *arg)
 }
 
 /* ------------------------------------------------------------------ */
+/* virtual controller (airvita-vpad, next to this program)            */
+/* ------------------------------------------------------------------ */
+
+/* The Mac plays the part of the AirVita Pad adapter when macOS allows virtual
+ * controllers (Apple's com.apple.developer.hid.virtual.device authorization).
+ * It is a separate program: without that authorization macOS kills it at
+ * launch, and this agent goes on (adapter only). virtualpad.txt = "off" turns it off. */
+static pthread_mutex_t vpad_lock = PTHREAD_MUTEX_INITIALIZER;
+static int vpad_state;   /* 0 starting, 1 running, 2 off, 3 missing, 4 not allowed by macOS, 5 given up */
+
+static void set_vpad_state(int st)
+{
+    pthread_mutex_lock(&vpad_lock);
+    vpad_state = st;
+    pthread_mutex_unlock(&vpad_lock);
+}
+
+static void menubar_status(char *out, size_t len)
+{
+    int en = mac_lang_en();
+    pthread_mutex_lock(&vpad_lock);
+    int st = vpad_state;
+    pthread_mutex_unlock(&vpad_lock);
+    static const char *fr[] = { "démarrage", "prête", "désactivée", "absente",
+                                "pas autorisée par macOS (adaptateur ESP32)", "arrêtée" };
+    static const char *eng[] = { "starting", "ready", "turned off", "missing",
+                                 "not allowed by macOS (ESP32 adapter)", "stopped" };
+    if (st == 3) { if (len) out[0] = 0; return; }   /* not installed: no line in the menu */
+    snprintf(out, len, "%s", (en ? eng : fr)[st >= 0 && st <= 5 ? st : 0]);
+}
+
+static void *vpad_thread(void *arg)
+{
+    (void) arg;
+    char path[PATH_MAX], conf[1200], line[16] = "";
+    snprintf(conf, sizeof(conf), "%s/virtualpad.txt", data_dir);
+    FILE *f = fopen(conf, "r");
+    if (f) {
+        if (!fgets(line, sizeof(line), f)) line[0] = 0;
+        fclose(f);
+    }
+    if (!strncasecmp(line, "off", 3)) {
+        logmsg("virtual controller turned off (virtualpad.txt)");
+        set_vpad_state(2);
+        return NULL;
+    }
+    snprintf(path, sizeof(path), "%s", self_path);
+    char *slash = strrchr(path, '/');
+    if (!slash) return NULL;
+    snprintf(slash + 1, sizeof(path) - (size_t) (slash + 1 - path), "airvita-vpad");
+    if (access(path, X_OK) != 0) {
+        logmsg("no airvita-vpad next to the agent: controller through the AirVita Pad adapter only");
+        set_vpad_state(3);
+        return NULL;
+    }
+    for (int tries = 0; tries < 20; tries++) {
+        char *argv[] = { path, mac_name, NULL };
+        pid_t pid;
+        time_t start = time(NULL);
+        int err = posix_spawn(&pid, path, NULL, NULL, argv, environ);
+        if (err) {
+            logmsg("cannot start airvita-vpad: %s", strerror(err));
+            set_vpad_state(5);
+            return NULL;
+        }
+        set_vpad_state(1);
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        if (WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL && time(NULL) - start < 5) {
+            logmsg("airvita-vpad stopped by macOS at launch (no Apple authorization for virtual "
+                   "controllers): controller through the AirVita Pad adapter only");
+            set_vpad_state(4);
+            return NULL;
+        }
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 3) {
+            logmsg("virtual controller not allowed by macOS: controller through the AirVita Pad adapter only");
+            set_vpad_state(4);
+            return NULL;
+        }
+        if (WIFEXITED(st))
+            logmsg("airvita-vpad ended (code %d), started again in 5 s", WEXITSTATUS(st));
+        else
+            logmsg("airvita-vpad ended (signal %d), started again in 5 s", WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+        set_vpad_state(0);
+        sleep(5);
+    }
+    logmsg("airvita-vpad keeps stopping: given up");
+    set_vpad_state(5);
+    return NULL;
+}
+
+/* ------------------------------------------------------------------ */
 
 int main(int argc, char **argv_main)
 {
@@ -1329,6 +1503,25 @@ int main(int argc, char **argv_main)
 
     pthread_t udp;
     pthread_create(&udp, NULL, udp_thread, NULL);
-    tcp_thread(NULL);
+    pthread_t vpad;
+    if (pthread_create(&vpad, NULL, vpad_thread, NULL) == 0) pthread_detach(vpad);
+    /* the TCP server in its own thread: the main thread runs the menu bar icon */
+    pthread_t tcp;
+    if (pthread_create(&tcp, NULL, tcp_thread, NULL) != 0) {
+        tcp_thread(NULL);
+        return 0;
+    }
+    pthread_detach(tcp);
+    static char log_path[1200];
+    snprintf(log_path, sizeof(log_path), "%s/Library/Logs/airvita-agent.log", home);
+    airvita_menubar_t mb = {
+        .tokens_path = tokens_path,
+        .data_dir = data_dir,
+        .log_path = log_path,
+        .lang_en = mac_lang_en,
+        .forget = forget_vita,
+        .status = menubar_status,
+    };
+    airvita_menubar_run(&mb);   /* never returns */
     return 0;
 }

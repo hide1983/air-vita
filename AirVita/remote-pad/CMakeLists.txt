@@ -18,9 +18,12 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O2 -std=gnu11")
 
-add_executable(airvita_remote_pad main.c)
+add_executable(airvita_remote_pad main.c ../common/avsec.c)
+# no libc in the plugin: keep gcc from turning loops into memset/memcpy calls
+set_source_files_properties(../common/avsec.c PROPERTIES COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns")
 target_include_directories(airvita_remote_pad PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../src)   # touch_map.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src      # touch_map.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../common)  # avsec.h
 target_link_options(airvita_remote_pad PRIVATE -nostdlib)
 target_link_libraries(airvita_remote_pad
   gcc
@@ -30,6 +33,7 @@ target_link_libraries(airvita_remote_pad
   SceCtrl_stub
   SceTouch_stub
   SceNet_stub
+  SceRtc_stub
 )
 
 vita_create_self(airvita_remote_pad.suprx airvita_remote_pad CONFIG exports.yml UNSAFE)

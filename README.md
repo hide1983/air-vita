@@ -51,7 +51,7 @@ AirVita is open source (GPL-3.0): everything that runs on the Vita and the Mac i
 | AirVita (`AirVita.vpk`) | Vita app | local network only: AirPlay receiver, Mac agent, Wi-Fi adapter, Sunshine (remote play); the Wi-Fi bar only opens the Wi-Fi page of the Vita's Settings |
 | AirVita Pad adapter | ESP32-S3 plugged into the Mac | USB controller, USB network card and own Wi-Fi (WPA2, password chosen in the installer); links only the Mac and the devices on its Wi-Fi, no Internet access; hands out 192.168.77.x addresses; answers only the first paired Vita; log sent to the Mac only (UDP 47822) |
 | `airvita_remote_pad.suprx` | Vita user plugin, loaded **only** in the Moonlight apps | sends the buttons to the Wi-Fi adapter |
-| Mac agent (`airvita-agent`) | LaunchAgent, your user account | TCP 47800 / UDP 47801 on the local network; opens or quits **only** the apps of `apps.txt`, **only** for a Vita you approved; the **Accessibility** permission is used to move windows and click Control Center's Screen Mirroring |
+| Mac agent (`airvita-agent`) | LaunchAgent, your user account | TCP 47800 / UDP 47801 on the local network; opens or quits **only** the apps of `apps.txt`, **only** for a Vita you approved (pairing code shown on the Mac and the Vita, then HMAC-SHA256 challenge at each connection); menu bar icon to forget a Vita; the **Accessibility** permission is used to move windows and click Control Center's Screen Mirroring |
 | Installer | Mac app | VitaShell FTP, the agent, the ESP32-S3 over USB; it downloads only the Moonlight apps you tick (from their GitHub releases) and, if you ask for it, your public IP address (api.ipify.org) |
 
 No telemetry, no account, no data sent anywhere else. Files on the Mac: `~/Library/Application Support/AirVita/` and `~/Library/LaunchAgents/com.airvita.agent.plist`; uninstall with `AirVita/mac-agent/uninstall.sh`.
@@ -73,6 +73,13 @@ Each release also links its [VirusTotal](https://www.virustotal.com) reports. A 
 | `AirVita.vpk` | [report](https://www.virustotal.com/gui/file/7d46f5d72f2fc107f5e0ea1e5b9df58807a728ad92e4eff33a88eeda2fd120ec) |
 | `vita_ns_controller.skprx` | [report](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [report](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
+
+## Coming in the next version
+
+- **Secure pairing**: the first time, the Mac and the Vita show the same 6-digit code to approve; afterwards each connection is checked with a shared key (HMAC-SHA256), and the controller packets are signed and protected against replay. Vitas with an older AirVita must be updated.
+- **Menu bar icon** for the Mac agent: allowed Vitas, their pairing code, "Forget this Vita".
+- **Allowed Vitas** in the installer, with a Remove button.
+- **Signed installer**: Developer ID signature and Apple notarization, so macOS opens it without warning.
 
 ## What's new in 1.05
 

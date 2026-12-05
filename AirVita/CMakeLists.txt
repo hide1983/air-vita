@@ -151,8 +151,10 @@ add_executable(${PROJECT_NAME}
   src/ui.c
   src/moonlight.c
   src/i18n.c
+  common/avsec.c
 )
 target_include_directories(${PROJECT_NAME} BEFORE PRIVATE
+  ${CMAKE_SOURCE_DIR}/common
   ${CMAKE_SOURCE_DIR}/src
   ${CMAKE_SOURCE_DIR}/compat
   ${CMAKE_SOURCE_DIR}/uxplay_lib

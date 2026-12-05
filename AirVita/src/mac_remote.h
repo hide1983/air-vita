@@ -87,6 +87,8 @@ void mac_remote_get_screen_label(char *out, int out_len);
 int mac_remote_get_detected(char *name, int name_len, char *ip, int ip_len);
 
 int mac_remote_busy(void);
+/* first pairing with the agent: the 6-digit code to compare with the Mac's window, -1 otherwise */
+int mac_remote_get_pairing_code(void);
 int mac_remote_get_apps(mac_app_t *out, int max);
 void mac_remote_get_status(char *out, int out_len);
 void mac_remote_get_mac_name(char *out, int out_len);

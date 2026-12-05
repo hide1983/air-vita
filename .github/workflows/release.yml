@@ -31,11 +31,40 @@ jobs:
               https://github.com/espressif/esp-idf.git "$HOME/esp-idf"
           "$HOME/esp-idf/install.sh" esp32s3
 
+      # Optional: with these repository secrets, the installer is signed with
+      # the project's Developer ID and notarized by Apple (no macOS warning).
+      # Without them it keeps an ad hoc signature.
+      #   DEVELOPER_ID_P12           base64 of the exported .p12 (certificate + key)
+      #   DEVELOPER_ID_P12_PASSWORD  its password
+      #   NOTARY_APPLE_ID, NOTARY_PASSWORD (app-specific), NOTARY_TEAM_ID
+      - name: Developer ID certificate (if the secrets are set)
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          if [ -z "$P12" ]; then echo "No Developer ID secret: ad hoc signature."; exit 0; fi
+          KC="$RUNNER_TEMP/airvita.keychain-db"
+          KC_PASS="$(uuidgen)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/devid.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/devid.p12"
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KC" || true
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$KC"
+
       - name: Build everything (make_release.sh)
         env:
           VITASDK: /usr/local/vitasdk
           DEPS_YES: '1'           # install VitaSDK and its packages without asking
           AIRVITA_LANG: en
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
         run: |
           . "$HOME/esp-idf/export.sh" >/dev/null   # IDF_PATH: the firmware is built, not taken prebuilt
           bash AirVita/installer/make_release.sh

@@ -5,7 +5,9 @@
  * Moonlight sends never reach the games. This plugin runs inside Moonlight
  * and sends the Vita buttons, sticks and rear touchpad to the "AirVita Pad"
  * adapter (ESP32-S3, esp32-pad/) plugged into the Mac, which presents itself
- * to macOS as a wired DualShock 4. Same 36-byte packets as AirVita (pad_wifi.c).
+ * to macOS as a wired DualShock 4. Same signed 40-byte packets as AirVita
+ * (pad_wifi.c, protocol version 2 in common/avsec.h). The plugin never sends
+ * the Vita's key: pair the adapter at home with AirVita first.
  *
  * Settings, read from ux0:data/AirVita/config.txt (written by AirVita and by
  * the installer):
@@ -38,8 +40,10 @@
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
 #include <psp2/net/net.h>
+#include <psp2/rtc.h>
 
 #include "touch_map.h"
+#include "avsec.h"
 
 #define CONFIG_PATH "ux0:data/AirVita/config.txt"
 #define LOG_PATH    "ux0:data/AirVita/remote_pad.log"
@@ -54,18 +58,7 @@
 #define STATUS_TIMEOUT_US  8000000   /* no "AVPAD+" for that long: look again */
 #define RESOLVE_EVERY_US   30000000
 
-typedef struct __attribute__((packed)) {
-    char magic[4];        /* "AVP1" */
-    uint32_t seq;
-    uint8_t token[16];
-    uint32_t buttons;
-    uint8_t lx, ly, rx, ry;
-    uint8_t touch;
-    uint8_t flags;        /* bit 0: active */
-    uint16_t reserved;
-} pad_packet_t;
-
-_Static_assert(sizeof(pad_packet_t) == 36, "pad packet layout");
+typedef avsec_pad_packet_t pad_packet_t;
 
 /* without libc, gcc still calls memset/memcpy for zeroed arrays and struct
  * copies: provide them */
@@ -76,7 +69,9 @@ static volatile int running;
 static SceUID thread_id = -1;
 
 /* settings */
-static uint8_t token[16];
+static uint8_t token[AVSEC_KEY_LEN];      /* this Vita's key */
+static uint8_t key_id[AVSEC_ID_LEN];
+static uint32_t session;
 static int have_token;
 static char remote_host[128];
 static int remote_port = DATA_PORT;
@@ -252,7 +247,7 @@ static unsigned int resolve(const char *host)
 
 static void send_discovery(unsigned int ip_be)
 {
-    static const char probe[] = "AVPAD? 1\n";
+    static const char probe[] = "AVPAD? 2\n";
     SceNetSockaddrIn to;
     make_addr(&to, ip_be, DISCOVERY_PORT);
     sceNetSendto(sock, probe, sizeof(probe) - 1, 0, (SceNetSockaddr *) &to, sizeof(to));
@@ -341,9 +336,25 @@ static int pad_thread(SceSize args, void *argp)
             int r = sceNetRecvfrom(sock, buf, sizeof(buf) - 1, SCE_NET_MSG_DONTWAIT, (SceNetSockaddr *) &from, &flen);
             if (r <= 0) break;
             buf[r] = 0;
-            if (starts_with(buf, "AVPAD! 1 ")) {
-                int port = atoi_simple(buf + 9);
+            if (starts_with(buf, "AVPAD! ")) {
+                /* "AVPAD! 2 <port> <paired> <name>" */
+                int version = atoi_simple(buf + 7);
+                const char *q = buf + 7;
+                while (*q >= '0' && *q <= '9') q++;
+                while (*q == ' ') q++;
+                int port = atoi_simple(q);
+                while (*q >= '0' && *q <= '9') q++;
+                while (*q == ' ') q++;
+                int paired = *q == '0' ? 0 : 1;
                 if (port <= 0 || port >= 65536) continue;
+                if (version < 2) {
+                    if (now - last_status > 5000000)
+                        plog("adaptateur avec un programme trop ancien : le mettre à jour avec l'assistant AirVita");
+                    last_status = now;
+                    continue;
+                }
+                if (!paired && now - last_status > 5000000)
+                    plog("adaptateur pas encore appairé : ouvrir AirVita une fois à la maison pour l'appairer");
                 if (mode != MODE_FOUND || from.sin_addr.s_addr != target.sin_addr.s_addr) {
                     ip_to_str(from.sin_addr.s_addr, where, sizeof(where));
                     plog("adaptateur trouvé sur le réseau local : %s:%d", where, port);
@@ -351,13 +362,13 @@ static int pad_thread(SceSize args, void *argp)
                 make_addr(&target, from.sin_addr.s_addr, port);
                 mode = MODE_FOUND;
                 last_status = now;
-            } else if (starts_with(buf, "AVPAD+ 1")) {
+            } else if (starts_with(buf, "AVPAD+ ")) {
                 if (!answered || now - last_status > STATUS_TIMEOUT_US)
                     plog("l'adaptateur répond (%s)", where);
                 answered = 1;
                 silent_logged = 0;
                 last_status = now;
-            } else if (starts_with(buf, "AVPAD- 1")) {
+            } else if (starts_with(buf, "AVPAD- ")) {
                 if (now - last_status > 5000000)
                     plog("l'adaptateur est associé à une autre Vita (maintenir BOOT 3 s sur l'ESP32)");
                 last_status = now;
@@ -420,9 +431,11 @@ static int pad_thread(SceSize args, void *argp)
             int changed = p.buttons != last.buttons || p.lx != last.lx || p.ly != last.ly ||
                           p.rx != last.rx || p.ry != last.ry || p.touch != last.touch;
             if (changed || now - last_send >= KEEPALIVE_US) {
-                sceClibMemcpy(p.magic, "AVP1", 4);
+                sceClibMemcpy(p.magic, "AVP2", 4);
                 p.seq = ++seq;
-                sceClibMemcpy(p.token, token, sizeof(token));
+                p.session = session;
+                sceClibMemcpy(p.id, key_id, sizeof(key_id));
+                avsec_packet_sign(token, (uint8_t *) &p);
                 int r = sceNetSendto(sock, &p, sizeof(p), 0, (SceNetSockaddr *) &target, sizeof(target));
                 if (r != (int) sizeof(p) && send_errors++ < 5) plog("envoi impossible (0x%08X)", r);
                 last = p;
@@ -437,11 +450,13 @@ static int pad_thread(SceSize args, void *argp)
     if (sock >= 0) {
         if (target.sin_family) {
             sceClibMemset(&p, 0, sizeof(p));
-            sceClibMemcpy(p.magic, "AVP1", 4);
+            sceClibMemcpy(p.magic, "AVP2", 4);
             p.seq = ++seq;
-            sceClibMemcpy(p.token, token, sizeof(token));
+            p.session = session;
+            sceClibMemcpy(p.id, key_id, sizeof(key_id));
             p.lx = p.ly = p.rx = p.ry = 128;
             p.touch = options;
+            avsec_packet_sign(token, (uint8_t *) &p);
             sceNetSendto(sock, &p, sizeof(p), 0, (SceNetSockaddr *) &target, sizeof(target));
         }
         sceNetSocketClose(sock);
@@ -470,6 +485,12 @@ int module_start(SceSize argc, const void *args)
         plog("manette Wi-Fi non configurée (pad=wifi ou remote_pad_host) : rien à faire");
         return SCE_KERNEL_START_NO_RESIDENT;
     }
+    avsec_id(token, key_id);
+    /* a new session each launch (the receivers drop replayed packets) */
+    SceRtcTick tick;
+    sceClibMemset(&tick, 0, sizeof(tick));
+    sceRtcGetCurrentTick(&tick);
+    session = (uint32_t) (tick.tick ^ (tick.tick >> 32) ^ sceKernelGetProcessTimeWide()) | 1;
     plog("--- démarrage dans Moonlight%s%s", remote_host[0] ? ", adresse Internet : " : "", remote_host);
 
     running = 1;

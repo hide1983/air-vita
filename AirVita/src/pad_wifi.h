@@ -8,9 +8,12 @@
  *
  * The buttons go to the "AirVita Pad" adapter (ESP32-S3, esp32-pad/), plugged
  * into the Mac, which presents itself to macOS as a wired DualShock 4.
- *   discovery : broadcast "AVPAD? 1" to UDP 47821, answer "AVPAD! 1 <port> <name>"
- *   input     : 36-byte packets to UDP 47820, 100 per second and at once on a change
- *   status    : "AVPAD+ 1 usb=<0|1> paired=<0|1>" or "AVPAD- 1 other-vita"
+ * The Mac itself can play that part (airvita-vpad), when macOS allows it.
+ * Protocol version 2, signed packets (common/avsec.h):
+ *   discovery : broadcast "AVPAD? 2" to UDP 47821, answer "AVPAD! 2 <port> <paired> <name>"
+ *   pairing   : "AVKEY 2 <key>" to an adapter that says paired=0 (local network)
+ *   input     : 40-byte signed packets to UDP 47820, 100 per second and at once on a change
+ *   status    : "AVPAD+ 2 usb=<0|1> paired=<0|1>" or "AVPAD- 2 other-vita"
  * The main loop gives the state (pad_wifi_submit); a sender thread does the
  * network side, so a held button stays held when the main loop pauses.
  */

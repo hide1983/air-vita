@@ -51,7 +51,7 @@ AirVita est un logiciel libre (GPL-3.0) : tout ce qui tourne sur la Vita et sur 
 | AirVita (`AirVita.vpk`) | appli Vita | réseau local uniquement : récepteur AirPlay, agent du Mac, adaptateur Wi-Fi, Sunshine (jeu à distance) ; la barre Wi-Fi ouvre seulement la page Wi-Fi des Paramètres de la Vita |
 | Adaptateur AirVita Pad | ESP32-S3 branché au Mac | manette USB, carte réseau USB et Wi-Fi propre (WPA2, mot de passe choisi dans l'assistant) ; relie seulement le Mac et les appareils de son Wi-Fi, sans accès à Internet ; distribue les adresses 192.168.77.x ; ne répond qu'à la première Vita associée ; journal envoyé au Mac seulement (UDP 47822) |
 | `airvita_remote_pad.suprx` | plugin utilisateur de la Vita, chargé **seulement** dans les applis Moonlight | envoie les touches à l'adaptateur Wi-Fi |
-| Agent du Mac (`airvita-agent`) | LaunchAgent, ton compte utilisateur | TCP 47800 / UDP 47801 sur le réseau local ; ouvre ou ferme **seulement** les applis de `apps.txt`, **seulement** pour une Vita que tu as autorisée ; l'accès **Accessibilité** sert à déplacer les fenêtres et à cliquer dans Recopie de l'écran du Centre de contrôle |
+| Agent du Mac (`airvita-agent`) | LaunchAgent, ton compte utilisateur | TCP 47800 / UDP 47801 sur le réseau local ; ouvre ou ferme **seulement** les applis de `apps.txt`, **seulement** pour une Vita que tu as autorisée (code d'appairage affiché sur le Mac et la Vita, puis défi HMAC-SHA256 à chaque connexion) ; icône dans la barre des menus pour oublier une Vita ; l'accès **Accessibilité** sert à déplacer les fenêtres et à cliquer dans Recopie de l'écran du Centre de contrôle |
 | Assistant | appli Mac | FTP de VitaShell, l'agent, l'ESP32-S3 en USB ; il ne télécharge que les applis Moonlight que tu coches (depuis leurs pages GitHub) et, si tu le demandes, ton adresse IP publique (api.ipify.org) |
 
 Pas de télémétrie, pas de compte, aucune donnée envoyée ailleurs. Fichiers sur le Mac : `~/Library/Application Support/AirVita/` et `~/Library/LaunchAgents/com.airvita.agent.plist` ; désinstallation avec `AirVita/mac-agent/uninstall.sh`.
@@ -73,6 +73,13 @@ Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com)
 | `AirVita.vpk` | [rapport](https://www.virustotal.com/gui/file/7d46f5d72f2fc107f5e0ea1e5b9df58807a728ad92e4eff33a88eeda2fd120ec) |
 | `vita_ns_controller.skprx` | [rapport](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [rapport](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
+
+## Dans la prochaine version
+
+- **Appairage sécurisé** : la première fois, le Mac et la Vita affichent le même code à 6 chiffres à valider ; ensuite chaque connexion est vérifiée avec une clé commune (HMAC-SHA256), et les paquets de la manette sont signés et protégés contre la répétition. Les Vitas avec un ancien AirVita doivent être mises à jour.
+- **Icône dans la barre des menus** pour l'agent du Mac : Vitas autorisées, leur code d'appairage, « Oublier cette Vita ».
+- **Vitas autorisées** dans l'assistant, avec un bouton Retirer.
+- **Assistant signé** : signature Developer ID et notarisation Apple, macOS l'ouvre sans avertissement.
 
 ## Nouveautés de la version 1.05
 
