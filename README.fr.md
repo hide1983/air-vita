@@ -79,6 +79,7 @@ Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com)
 - **Appairage sécurisé** : la première fois, le Mac et la Vita affichent le même code à 6 chiffres à valider ; ensuite chaque connexion est vérifiée avec une clé commune (HMAC-SHA256), et les paquets de la manette sont signés et protégés contre la répétition. Les Vitas avec un ancien AirVita doivent être mises à jour.
 - **Icône dans la barre des menus** pour l'agent du Mac : Vitas autorisées, leur code d'appairage, « Oublier cette Vita ».
 - **Vitas autorisées** dans l'assistant, avec un bouton Retirer.
+- **Recopie depuis un iPad ou un iPhone** : l'image ne se fige plus après la première (leurs références à long terme sont réécrites pour le décodeur de la Vita), avec le même faible retard que le Mac.
 - **Assistant signé** : signature Developer ID et notarisation Apple, macOS l'ouvre sans avertissement.
 
 ## Nouveautés de la version 1.05

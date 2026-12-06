@@ -79,6 +79,7 @@ Each release also links its [VirusTotal](https://www.virustotal.com) reports. A 
 - **Secure pairing**: the first time, the Mac and the Vita show the same 6-digit code to approve; afterwards each connection is checked with a shared key (HMAC-SHA256), and the controller packets are signed and protected against replay. Vitas with an older AirVita must be updated.
 - **Menu bar icon** for the Mac agent: allowed Vitas, their pairing code, "Forget this Vita".
 - **Allowed Vitas** in the installer, with a Remove button.
+- **iPad and iPhone mirroring**: the picture no longer freezes after the first frame (their long-term references are rewritten for the Vita's decoder), with the same low delay as the Mac.
 - **Signed installer**: Developer ID signature and Apple notarization, so macOS opens it without warning.
 
 ## What's new in 1.05

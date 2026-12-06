@@ -36,6 +36,7 @@
 
 #include "log.h"
 #include "video_vita.h"
+#include "h264_sps.h"
 #include "audio_vita.h"
 #include "mac_remote.h"
 #include "i18n.h"
@@ -306,6 +307,7 @@ static int cb_video_set_codec_and_size(void *cls, video_codec_t codec, unsigned 
     LOG("video: codec %d source %ux%u offset %u,%u size %ux%u", (int) codec, width_source,
         height_source, x_offset, y_offset, width, height);
     video_set_source_size(width_source, height_source);
+    h264_set_single_ref(1);   /* AirPlay: one reference frame (see h264_sps.h) */
     return 0;
 }
 

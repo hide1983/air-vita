@@ -47,8 +47,89 @@ static volatile unsigned int frames_ok, frames_err;
 
 static int dec_width, dec_height;
 
+static int dec_refs;          /* reference frames the decoder was made for */
+static int want_refs;         /* reference frames the stream asked for last */
+static int base_width, base_height, base_refs;   /* decoder made at start (textures' size) */
+
 int video_max_width(void)  { return dec_width; }
 int video_max_height(void) { return dec_height; }
+
+/* memory types the decoder's frame buffer may need */
+static const struct { int type; const char *name; } memtypes[] = {
+    { SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, "CDRAM" },
+    { SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, "PHYCONT_NC" },
+    { SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_RW, "PHYCONT" },
+    { SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, "MAIN" },
+};
+
+/* library + decoder for w x h pictures and refs reference frames; 0 = ready */
+static int decoder_create(int w, int h, int refs)
+{
+    SceVideodecQueryInitInfoHwAvcdec init;
+    memset(&init, 0, sizeof(init));
+    init.size = sizeof(init);
+    init.horizontal = w;
+    init.vertical = h;
+    init.numOfRefFrames = refs;
+    init.numOfStreams = 1;
+    int ret = sceVideodecInitLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC, &init);
+    LOG("video: sceVideodecInitLibrary %dx%d refs %d -> 0x%08X", w, h, refs, ret);
+    if (ret < 0) return -1;
+    library_ready = 1;
+
+    SceAvcdecQueryDecoderInfo query;
+    memset(&query, 0, sizeof(query));
+    query.horizontal = init.horizontal;
+    query.vertical = init.vertical;
+    query.numOfRefFrames = init.numOfRefFrames;
+
+    SceAvcdecDecoderInfo info;
+    memset(&info, 0, sizeof(info));
+    ret = sceAvcdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC, &query, &info);
+    LOG("video: sceAvcdecQueryDecoderMemSize -> 0x%08X (%u bytes)", ret, info.frameMemSize);
+    if (ret >= 0) {
+        unsigned int frame_mem = ALIGN(info.frameMemSize, 1024 * 1024);
+        for (unsigned int t = 0; t < sizeof(memtypes) / sizeof(memtypes[0]); t++) {
+            decoder_block = sceKernelAllocMemBlock("airvita_decoder", memtypes[t].type,
+                                                   frame_mem, NULL);
+            if (decoder_block < 0) {
+                LOG("video: alloc %s %u bytes -> 0x%08X", memtypes[t].name, frame_mem, decoder_block);
+                continue;
+            }
+            memset(&decoder, 0, sizeof(decoder));
+            sceKernelGetMemBlockBase(decoder_block, &decoder.frameBuf.pBuf);
+            decoder.frameBuf.size = frame_mem;
+            ret = sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC, &decoder, &query);
+            LOG("video: sceAvcdecCreateDecoder (%s) -> 0x%08X", memtypes[t].name, ret);
+            if (ret >= 0) {
+                decoder_ready = 1;
+                dec_width = w;
+                dec_height = h;
+                dec_refs = refs;
+                return 0;
+            }
+            sceKernelFreeMemBlock(decoder_block);
+            decoder_block = -1;
+        }
+    }
+    sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
+    library_ready = 0;
+    return -1;
+}
+
+static void decoder_destroy(void)
+{
+    if (decoder_ready) {
+        sceAvcdecDeleteDecoder(&decoder);
+        decoder_ready = 0;
+    }
+    if (library_ready) {
+        sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
+        library_ready = 0;
+    }
+    if (decoder_block >= 0) sceKernelFreeMemBlock(decoder_block);
+    decoder_block = -1;
+}
 
 int video_init(void)
 {
@@ -65,68 +146,12 @@ int video_init(void)
         { 1280, 720, 1 }, { 1280, 720, 2 }, { 1280, 720, 3 }, { 1280, 720, 5 },
         { 960, 544, 1 },  { 960, 544, 2 },  { 960, 544, 3 },  { 960, 544, 5 },
     };
-    /* memory types the decoder's frame buffer may need */
-    static const struct { int type; const char *name; } memtypes[] = {
-        { SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, "CDRAM" },
-        { SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, "PHYCONT_NC" },
-        { SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_RW, "PHYCONT" },
-        { SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, "MAIN" },
-    };
-
-    for (unsigned int m = 0; m < sizeof(modes) / sizeof(modes[0]) && !decoder_ready; m++) {
-        SceVideodecQueryInitInfoHwAvcdec init;
-        memset(&init, 0, sizeof(init));
-        init.size = sizeof(init);
-        init.horizontal = modes[m].w;
-        init.vertical = modes[m].h;
-        init.numOfRefFrames = modes[m].refs;
-        init.numOfStreams = 1;
-        ret = sceVideodecInitLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC, &init);
-        LOG("video: sceVideodecInitLibrary %dx%d refs %d -> 0x%08X",
-            modes[m].w, modes[m].h, modes[m].refs, ret);
-        if (ret < 0) continue;
-        library_ready = 1;
-
-        SceAvcdecQueryDecoderInfo query;
-        memset(&query, 0, sizeof(query));
-        query.horizontal = init.horizontal;
-        query.vertical = init.vertical;
-        query.numOfRefFrames = init.numOfRefFrames;
-
-        SceAvcdecDecoderInfo info;
-        memset(&info, 0, sizeof(info));
-        ret = sceAvcdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC, &query, &info);
-        LOG("video: sceAvcdecQueryDecoderMemSize -> 0x%08X (%u bytes)", ret, info.frameMemSize);
-        if (ret >= 0) {
-            unsigned int frame_mem = ALIGN(info.frameMemSize, 1024 * 1024);
-            for (unsigned int t = 0; t < sizeof(memtypes) / sizeof(memtypes[0]); t++) {
-                decoder_block = sceKernelAllocMemBlock("airvita_decoder", memtypes[t].type,
-                                                       frame_mem, NULL);
-                if (decoder_block < 0) {
-                    LOG("video: alloc %s %u bytes -> 0x%08X", memtypes[t].name, frame_mem, decoder_block);
-                    continue;
-                }
-                memset(&decoder, 0, sizeof(decoder));
-                sceKernelGetMemBlockBase(decoder_block, &decoder.frameBuf.pBuf);
-                decoder.frameBuf.size = frame_mem;
-                ret = sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC, &decoder, &query);
-                LOG("video: sceAvcdecCreateDecoder (%s) -> 0x%08X", memtypes[t].name, ret);
-                if (ret >= 0) {
-                    decoder_ready = 1;
-                    dec_width = init.horizontal;
-                    dec_height = init.vertical;
-                    break;
-                }
-                sceKernelFreeMemBlock(decoder_block);
-                decoder_block = -1;
-            }
-        }
-        if (!decoder_ready) {
-            sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
-            library_ready = 0;
-        }
-    }
+    for (unsigned int m = 0; m < sizeof(modes) / sizeof(modes[0]) && !decoder_ready; m++)
+        decoder_create(modes[m].w, modes[m].h, modes[m].refs);
     if (!decoder_ready) return -1;
+    want_refs = base_refs = dec_refs;
+    base_width = dec_width;
+    base_height = dec_height;
 
     /* compressed input: plain heap memory, like Moonlight */
     es_buffer = memalign(256, ES_BUFFER_SIZE);
@@ -153,18 +178,9 @@ int video_init(void)
 
 void video_fini(void)
 {
-    if (decoder_ready) {
-        sceAvcdecDeleteDecoder(&decoder);
-        decoder_ready = 0;
-    }
-    if (library_ready) {
-        sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
-        library_ready = 0;
-    }
+    decoder_destroy();
     free(es_buffer);
     es_buffer = NULL;
-    if (decoder_block >= 0) sceKernelFreeMemBlock(decoder_block);
-    decoder_block = -1;
     vita2d_wait_rendering_done();
     for (int i = 0; i < NUM_TEXTURES; i++) {
         if (textures[i]) vita2d_free_texture(textures[i]);
@@ -187,6 +203,7 @@ void video_reset(void)
     latest = -1;
     pthread_mutex_unlock(&lock);
     src_width = src_height = 0;
+    frames_err = 0;
     pull_armed = 0;
     pull_off = 0;
     pull_err_run = 0;
@@ -250,10 +267,11 @@ static void stats_frame(SceUInt64 arrival, SceUInt64 decode_us, int len)
     SceUInt64 window = arrival - st_window_start;
     if (window >= 2000000) {
         LOG("stats: %.1f fps, %u kbit/s, decode avg %.1f ms max %.1f ms, "
-            "bursts %u/%u, max gap %.0f ms, errors %u, held by decoder %d",
+            "bursts %u/%u, max gap %.0f ms, errors %u, held by decoder %d, long-term refs removed %u",
             st_frames * 1000000.0 / window, (unsigned int) (st_bytes * 8000ULL / window),
             st_decode_total / 1000.0 / st_frames, st_decode_max / 1000.0,
-            st_bursts, st_frames, st_gap_max / 1000.0, frames_err, (int) (total_in - total_out));
+            st_bursts, st_frames, st_gap_max / 1000.0, frames_err, (int) (total_in - total_out),
+            h264_ltr_rewritten());
         if (st_hold_count)
             LOG("decoder hold: avg %.0f ms max %.0f ms (time from arrival to display-ready)",
                 st_hold_total / 1000.0 / st_hold_count, st_hold_max / 1000.0);
@@ -384,11 +402,64 @@ static void pull_pending_pictures(void)
     }
 }
 
+/* A new stream announces how many reference frames it uses (SPS): the Mac
+ * uses one, an iPad or an iPhone several.  A decoder made for fewer cannot
+ * decode anything after the first picture, so make it again for this
+ * stream, at the same size (the textures stay valid).  Called with an access
+ * unit that starts with SPS/PPS + IDR, so the new decoder starts clean. */
+static void decoder_adapt(int refs)
+{
+    if (refs < 1) refs = 1;
+    if (refs > 16) refs = 16;
+    if (refs == want_refs) return;
+    want_refs = refs;
+    if (refs == dec_refs && dec_width == base_width && dec_height == base_height) return;
+    int old_refs = dec_refs, old_w = dec_width, old_h = dec_height;
+    decoder_destroy();
+
+    /* sizes to try: the textures' size, then just the stream's (less memory,
+     * e.g. an iPad's 960x720 instead of 1280x720) */
+    int sw = ALIGN(src_width, 16), sh = ALIGN(src_height, 16);
+    int sizes[2][2] = { { base_width, base_height }, { sw, sh } };
+    int nsizes = (sw > 0 && sh > 0 && sw <= base_width && sh <= base_height
+                  && (sw != base_width || sh != base_height)) ? 2 : 1;
+    static const int steps[] = { 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16 };
+    for (int z = 0; z < nsizes; z++) {
+        for (unsigned int i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+            if (steps[i] < refs) continue;
+            if (decoder_create(sizes[z][0], sizes[z][1], steps[i]) == 0) {
+                LOG("video: decoder made again: %dx%d, %d reference frames (stream: %d; before: %dx%d, %d)",
+                    dec_width, dec_height, steps[i], refs, old_w, old_h, old_refs);
+                goto done;
+            }
+            break;   /* more reference frames at this size will not fit either */
+        }
+    }
+    LOG("video: no decoder for %d reference frames, back to %dx%d, %d", refs, old_w, old_h, old_refs);
+    if (decoder_create(old_w, old_h, old_refs) < 0) LOG("video: decoder lost");
+done:
+    pull_armed = 0;
+    pull_off = 0;
+    pull_err_run = 0;
+    pull_floor = 0;
+    frames_err = 0;
+}
+
 void video_submit(const unsigned char *data, int len, uint64_t capture_local_ns)
 {
     if (!decoder_ready || len <= 0) return;
     SceUInt64 arrival = sceKernelGetProcessTimeWide();
     uint64_t received_ns = get_local_time();
+    /* a slice needed more than the previous picture: give the stream its own
+     * reference count again, from its next key frame on */
+    static unsigned int multiref_seen;
+    if (h264_multiref_seen() != multiref_seen) {
+        multiref_seen = h264_multiref_seen();
+        if (h264_single_ref()) {
+            LOG("video: the stream uses several reference frames: its own count from the next key frame");
+            h264_set_single_ref(0);
+        }
+    }
     if (len > ES_BUFFER_SIZE) {
         frames_err++;
         return;
@@ -408,13 +479,15 @@ void video_submit(const unsigned char *data, int len, uint64_t capture_local_ns)
     if (sps_found) {
         static h264_sps_info_t last;
         if (memcmp(&last, &si, sizeof(si))) {
-            LOG("video: SPS profile %u level %u poc_type %u refs %u vui %d restriction %d "
+            LOG("video: SPS profile %u level %u poc_type %u refs %u -> %u vui %d restriction %d "
                 "(reorder %u buffering %u) -> reorder %u buffering %u",
-                si.profile_idc, si.level_idc, si.poc_type, si.max_num_ref_frames, si.had_vui,
+                si.profile_idc, si.level_idc, si.poc_type, si.orig_ref_frames, si.max_num_ref_frames, si.had_vui,
                 si.had_restriction, si.orig_reorder, si.orig_dec_buffering,
                 si.new_reorder, si.new_dec_buffering);
             last = si;
         }
+        decoder_adapt((int) si.max_num_ref_frames);
+        if (!decoder_ready) return;
     }
     total_in++;
     hold_fifo[hold_head++ % HOLD_FIFO] = arrival;

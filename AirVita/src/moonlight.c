@@ -47,6 +47,7 @@ void ml_controller(uint32_t b, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry, u
 
 #include "moonlight.h"
 #include "video_vita.h"
+#include "h264_sps.h"
 #include "audio_vita.h"
 #include "mac_remote.h"
 #include "log.h"
@@ -152,6 +153,7 @@ static int dr_setup(int format, int width, int height, int fps, void *ctx, int f
     if (!video_buffer) return -1;
     video_reset();
     video_set_source_size(width, height);
+    h264_set_single_ref(0);   /* Moonlight: the stream's own reference count */
     return 0;
 }
 
