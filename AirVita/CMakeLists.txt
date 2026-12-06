@@ -13,7 +13,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "AirVita")
 set(VITA_TITLEID  "AIRV00001")
-set(VITA_VERSION  "01.06")
+set(VITA_VERSION  "01.07")
 
 # ---------------------------------------------------------------------------
 # UxPlay AirPlay library (patched copy in uxplay_lib/) + libplist replacement
