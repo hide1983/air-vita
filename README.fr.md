@@ -12,6 +12,7 @@ Homebrew PS Vita qui transforme la console en **écran AirPlay pour le Mac** (re
 - **Pilotage du Mac depuis la Vita** (agent du Mac) : lancer la recopie, ouvrir / fermer des applications, les afficher en plein écran sur la Vita.
 - **Jeu à distance** (*expérimental*) : client Moonlight intégré à AirVita, avec Sunshine sur le Mac (à la maison ou par Internet).
 - **Installer AirVita** : application Mac qui installe tout sans connaissance technique, y compris la programmation de l'adaptateur ESP32-S3.
+- **Windows** (*nouveau, pas encore testé sur du vrai matériel*) : l'Assistant AirVita installe AirVita sur la Vita, programme l'adaptateur et prépare les jeux du PC avec Sunshine. Pas de recopie AirPlay de l'écran du PC (Windows ne sait pas émettre en AirPlay). Voir [`AirVita/installer-windows/`](AirVita/installer-windows/README.md).
 - **Français et anglais** : AirVita (bouton FR | EN du menu), l'agent et l'assistant (sélecteur en bas à gauche) changent de langue à tout moment.
 
 Testé sur PS Vita en firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) et macOS récent.
@@ -105,10 +106,11 @@ Détails : [`AirVita/esp32-pad/README.md`](AirVita/esp32-pad/README.md).
 | [`AirVita/esp32-pad/`](AirVita/esp32-pad/README.md) | micrologiciel de l'adaptateur AirVita Pad (ESP32-S3 : manette, carte réseau, Wi-Fi propre) |
 | [`AirVita/remote-pad/`](AirVita/remote-pad) | plugin manette pour l'application Moonlight séparée |
 | [`AirVita/installer/`](AirVita/installer/README.md) | l'assistant d'installation pour Mac et le script qui fabrique la version à distribuer |
+| [`AirVita/installer-windows/`](AirVita/installer-windows/README.md) | l'assistant pour Windows et son programme d'installation |
 
 ## Installation rapide
 
-**Pour tout le monde** : télécharger l'assistant « Installer AirVita » (onglet *Releases*) et suivre ses étapes.
+**Pour tout le monde** : télécharger l'assistant « Installer AirVita » (onglet *Releases*) et suivre ses étapes. Sous Windows : `AirVita-<version>-Windows-Setup.exe`, puis l'« Assistant AirVita ».
 
 **Pour compiler** (VitaSDK, outils de développement d'Apple) :
 

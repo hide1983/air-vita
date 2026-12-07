@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- AirVita Assistant for Windows: built by build.ps1 (GitHub Actions, windows-latest) -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AirVitaSetup</RootNamespace>
+    <AssemblyName>AirVitaAssistant</AssemblyName>
+    <ApplicationIcon>AirVita.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.07</Version>
+    <Product>AirVita</Product>
+    <Company>hide1983</Company>
+    <Description>AirVita Assistant</Description>
+    <Copyright>GPL-3.0 - https://github.com/hide1983/air-vita</Copyright>
+    <!-- one self-contained .exe: nothing else to install -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SatelliteResourceLanguages>en;fr</SatelliteResourceLanguages>
+    <!-- lets the project be built from macOS / Linux too (dotnet publish) -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Windows Forms (same as UseWindowsForms, without the Windows-only SDK part) -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+  </ItemGroup>
+</Project>

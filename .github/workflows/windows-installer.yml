@@ -1,0 +1,86 @@
+# Builds the Windows setup program (AirVita-<version>-Windows-Setup.exe) for a
+# release that already exists, from that release's own files (AirVita.vpk and
+# the macOS installer zip, for the adapter firmware), on GitHub's machines.
+#
+# Actions tab > "Windows installer" > Run workflow: give the tag (v1.07...).
+# Tick "attach" to add the setup program to that release; otherwise it is in
+# the run's artifacts. New releases get it from release.yml (job "windows").
+name: Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (empty = latest release)
+        required: false
+        default: ''
+      attach:
+        description: Attach the setup program to the release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write        # attach to the release
+  id-token: write        # sign the attestation (Sigstore)
+  attestations: write    # store the attestation
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Which release
+        id: rel
+        shell: pwsh
+        run: |
+          $tag = '${{ inputs.tag }}'
+          if (-not $tag) { $tag = gh release view -R $env:GITHUB_REPOSITORY --json tagName -q .tagName }
+          if (-not $tag) { throw 'No release found' }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Release $tag"
+
+      # the source of that release (its version number, setup script)
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.rel.outputs.tag }}
+
+      # the release may predate the Windows installer: take its folder from this branch
+      - name: Windows installer sources
+        shell: pwsh
+        run: |
+          if (-not (Test-Path AirVita/installer-windows/build.ps1)) {
+            git fetch --depth 1 origin $env:GITHUB_SHA
+            git checkout $env:GITHUB_SHA -- AirVita/installer-windows
+          }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Files of the release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force payload | Out-Null
+          gh release download '${{ steps.rel.outputs.tag }}' -R $env:GITHUB_REPOSITORY -D payload -p AirVita.vpk -p 'Installer-AirVita-*.zip'
+          Get-ChildItem payload
+
+      - name: Build the setup program
+        shell: pwsh
+        run: ./AirVita/installer-windows/build.ps1 -Payload payload -Out release-windows
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-windows/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airvita-windows-${{ steps.rel.outputs.tag }}
+          path: release-windows/
+
+      - name: Attach to the release
+        if: inputs.attach
+        shell: pwsh
+        run: gh release upload '${{ steps.rel.outputs.tag }}' (Get-ChildItem release-windows/*).FullName --clobber -R $env:GITHUB_REPOSITORY

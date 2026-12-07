@@ -117,6 +117,7 @@ jobs:
           fi
           # replace the files of the release by this run's ones
           for old in $(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); do
+            case "$old" in *Windows*|SHA256SUMS-windows.txt) continue;; esac   # job "windows"
             [ -f "release/$old" ] || gh release delete-asset "$TAG" "$old" -y -R "$GITHUB_REPOSITORY"
           done
           gh release upload "$TAG" release/* --clobber -R "$GITHUB_REPOSITORY"
@@ -128,3 +129,46 @@ jobs:
           printf '\n---\n**Verify the files**: built by GitHub Actions from commit `%s` ([run](%s/%s/actions/runs/%s)).\n\n```sh\ngh attestation verify <file> -R %s\nshasum -a 256 -c SHA256SUMS.txt\n```\n' \
             "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_REPOSITORY" >> notes.md
           gh release edit "$TAG" --notes-file notes.md -R "$GITHUB_REPOSITORY"
+
+  # Windows setup program (AirVita Assistant + AirVita.vpk + adapter firmware +
+  # esptool), from the files of the job above
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: airvita-${{ github.ref_name }}
+          path: payload
+
+      - name: Build the setup program
+        shell: pwsh
+        run: ./AirVita/installer-windows/build.ps1 -Payload payload -Out release-windows
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-windows/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airvita-windows-${{ github.ref_name }}
+          path: release-windows/
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $sha = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:TAG" --jq .sha 2>$null
+          if ($sha -ne $env:GITHUB_SHA) { Write-Host "::warning::Tag $env:TAG moved: Windows files not attached."; exit 0 }
+          gh release upload $env:TAG (Get-ChildItem release-windows/*).FullName --clobber -R $env:GITHUB_REPOSITORY

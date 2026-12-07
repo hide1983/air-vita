@@ -12,6 +12,7 @@ PS Vita homebrew that turns the console into an **AirPlay display for the Mac** 
 - **Driving the Mac from the Vita** (Mac agent): start mirroring, open / quit applications, show them full screen on the Vita.
 - **Remote play** (*experimental*): Moonlight client built into AirVita, with Sunshine on the Mac (at home or over the Internet).
 - **AirVita Installer**: Mac application that installs everything without technical knowledge, including programming the ESP32-S3 adapter.
+- **Windows** (*new, not yet tested on real hardware*): the AirVita Assistant installs AirVita on the Vita, programs the adapter and sets up PC games through Sunshine. No AirPlay mirroring of the PC (Windows cannot send AirPlay). See [`AirVita/installer-windows/`](AirVita/installer-windows/README.en.md).
 - **French and English**: AirVita (FR | EN button of the menu), the agent and the installer (picker at the bottom left) switch language at any time.
 
 Tested on a PS Vita with firmware 3.60 (HENkaku / Enso, taiHEN, VitaShell) and a recent macOS.
@@ -105,10 +106,11 @@ Details: [`AirVita/esp32-pad/README.en.md`](AirVita/esp32-pad/README.en.md).
 | [`AirVita/esp32-pad/`](AirVita/esp32-pad/README.en.md) | firmware of the AirVita Pad adapter (ESP32-S3: controller, network card, own Wi-Fi) |
 | [`AirVita/remote-pad/`](AirVita/remote-pad) | controller plugin for the separate Moonlight application |
 | [`AirVita/installer/`](AirVita/installer/README.en.md) | the Mac installer and the script that makes the version to distribute |
+| [`AirVita/installer-windows/`](AirVita/installer-windows/README.en.md) | the Windows assistant and its setup program |
 
 ## Quick install
 
-**For everyone**: download the "Installer AirVita" app (*Releases* tab) and follow its steps.
+**For everyone**: download the "Installer AirVita" app (*Releases* tab) and follow its steps. On Windows: `AirVita-<version>-Windows-Setup.exe`, then the "AirVita Assistant".
 
 **To build** (VitaSDK, Apple developer tools):
 
