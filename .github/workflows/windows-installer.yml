@@ -2,7 +2,7 @@
 # release that already exists, from that release's own files (AirVita.vpk and
 # the macOS installer zip, for the adapter firmware), on GitHub's machines.
 #
-# Actions tab > "Windows installer" > Run workflow: give the tag (v1.07...).
+# Actions tab > "Windows installer" > Run workflow: give the tag (v1.08...).
 # Tick "attach" to add the setup program to that release; otherwise it is in
 # the run's artifacts. New releases get it from release.yml (job "windows").
 name: Windows installer

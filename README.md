@@ -62,7 +62,7 @@ No telemetry, no account, no data sent anywhere else. Files on the Mac: `~/Libra
 **Checking a download** — release files are built by [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) from the release's source, with a signed build provenance attestation and `SHA256SUMS.txt`:
 
 ```sh
-gh attestation verify Installer-AirVita-01.07.zip -R hide1983/air-vita   # built from this repository?
+gh attestation verify Installer-AirVita-01.08.zip -R hide1983/air-vita   # built from this repository?
 shasum -a 256 -c SHA256SUMS.txt                                      # file unchanged?
 ```
 
@@ -74,6 +74,10 @@ Each release also links its [VirusTotal](https://www.virustotal.com) reports. A 
 | `AirVita.vpk` | [report](https://www.virustotal.com/gui/file/7d46f5d72f2fc107f5e0ea1e5b9df58807a728ad92e4eff33a88eeda2fd120ec) |
 | `vita_ns_controller.skprx` | [report](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [report](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
+
+## What's new in 1.08
+
+- **Windows**: `AirVita-1.08-Windows-Setup.exe` installs the **AirVita Assistant** (French / English): installs AirVita on the Vita, programs the AirVita Pad adapter, sets up PC games through Sunshine (Sunshine's virtual controller on Windows: the Vita's buttons go straight into the game) and pairs the Vita with Sunshine. No mirroring of the PC's screen (Windows cannot send AirPlay). *Not yet tested on a real Windows PC.* Details: [`AirVita/installer-windows/`](AirVita/installer-windows/README.en.md).
 
 ## What's new in 1.07
 

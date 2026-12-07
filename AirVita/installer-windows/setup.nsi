@@ -1,5 +1,5 @@
 ; AirVita for Windows: setup program (NSIS 3, Unicode)
-; Built by build.ps1:  makensis /DVERSION=1.07 /DSTAGE=<folder> /DOUTFILE=<setup.exe> setup.nsi
+; Built by build.ps1:  makensis /DVERSION=1.08 /DSTAGE=<folder> /DOUTFILE=<setup.exe> setup.nsi
 ; <folder> holds AirVitaAssistant.exe, AirVita.vpk, airvita_pad.bin, esptool\, LICENSE.txt
 ; Installs for the current user only (no administrator rights needed).
 
@@ -7,7 +7,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "1.07"
+  !define VERSION "1.08"
 !endif
 !ifndef STAGE
   !define STAGE "stage"

@@ -35,7 +35,7 @@ Sous Windows, il n'y a pas d'agent pour trouver le PC : l'assistant écrit son a
 **Par GitHub Actions (recommandé)** :
 
 - à chaque version publiée, `release.yml` (tâche `windows`) le fabrique à partir des fichiers de la tâche macOS et l'ajoute à la version, avec `SHA256SUMS-windows.txt` et une attestation de provenance ;
-- pour une version déjà publiée : onglet *Actions* > **Windows installer** > *Run workflow*, donner l'étiquette (`v1.07`), cocher *attach* pour l'ajouter à la version.
+- pour une version déjà publiée : onglet *Actions* > **Windows installer** > *Run workflow*, donner l'étiquette (`v1.08`), cocher *attach* pour l'ajouter à la version.
 
 **À la main** (Windows, macOS ou Linux, avec le SDK .NET 8 et NSIS) :
 
