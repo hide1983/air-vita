@@ -1127,10 +1127,12 @@ final class InstallerModel: ObservableObject {
     let resources = Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
     var vpk: URL { resources.appendingPathComponent("AirVita.vpk") }
     var agent: URL { resources.appendingPathComponent("airvita-agent") }
-    var virtualPad: URL { resources.appendingPathComponent("airvita-vpad") }
+    /// the Mac's virtual controller, signed with Apple's Virtual HID authorization
+    var virtualPad: URL { resources.deletingLastPathComponent().appendingPathComponent("Helpers/AirVita Pad.app") }
     var remotePlugin: URL { resources.appendingPathComponent(RemotePlay.pluginName) }
     var padFirmware: URL { resources.appendingPathComponent("airvita_pad.bin") }
     var esptool: URL { resources.appendingPathComponent("esptool/esptool") }
+    var virtualPadAvailable: Bool { FileManager.default.fileExists(atPath: virtualPad.path) }
     var padFirmwareAvailable: Bool {
         FileManager.default.fileExists(atPath: padFirmware.path) && FileManager.default.isExecutableFile(atPath: esptool.path)
     }
@@ -1717,13 +1719,13 @@ final class InstallerModel: ObservableObject {
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dest.path)
             // a downloaded app marks its files as "from the Internet": launchd would refuse them
             _ = await runProcess("/usr/bin/xattr", ["-d", "com.apple.quarantine", dest.path])
-            // virtual controller (optional: macOS runs it only with Apple's authorization)
-            let vpadDest = self.agentDir.appendingPathComponent("airvita-vpad")
+            // virtual controller (optional: AirVita Pad.app, with Apple's Virtual HID authorization)
+            let vpadDest = self.agentDir.appendingPathComponent("AirVita Pad.app")
             try? fm.removeItem(at: vpadDest)
+            try? fm.removeItem(at: self.agentDir.appendingPathComponent("airvita-vpad"))   // before 1.09
             if fm.fileExists(atPath: self.virtualPad.path) {
                 try fm.copyItem(at: self.virtualPad, to: vpadDest)
-                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: vpadDest.path)
-                _ = await runProcess("/usr/bin/xattr", ["-d", "com.apple.quarantine", vpadDest.path])
+                _ = await runProcess("/usr/bin/xattr", ["-dr", "com.apple.quarantine", vpadDest.path])
             }
 
             let logFile = logs.appendingPathComponent("airvita-agent.log").path
@@ -1760,6 +1762,7 @@ final class InstallerModel: ObservableObject {
             try? FileManager.default.removeItem(at: self.plistURL)
             try? FileManager.default.removeItem(at: self.agentDir.appendingPathComponent("airvita-agent"))
             try? FileManager.default.removeItem(at: self.agentDir.appendingPathComponent("airvita-vpad"))
+            try? FileManager.default.removeItem(at: self.agentDir.appendingPathComponent("AirVita Pad.app"))
             await self.refreshAgentState()
             self.macDone = false
             self.say(L("Agent désinstallé (apps.txt et autorisations gardés)", "Agent removed (apps.txt and approvals kept)"))
@@ -2070,7 +2073,9 @@ struct VitaPage: View {
         }
         GroupBox(L("3. Installer", "3. Install")) {
             VStack(alignment: .leading, spacing: 10) {
-                LT("La manette passe par l'adaptateur Wi-Fi AirVita Pad (étape « Manette Wi-Fi »). Si l'ancien plugin manette Bluetooth est sur la Vita, il est retiré.", "The controller goes through the AirVita Pad Wi-Fi adapter (\"Wi-Fi controller\" step). If the old Bluetooth controller plugin is on the Vita, it is removed.")
+                (model.virtualPadAvailable
+                    ? LT("La manette passe par le Mac lui-même (manette virtuelle) ou par l'adaptateur Wi-Fi AirVita Pad (étape « Manette Wi-Fi »). Si l'ancien plugin manette Bluetooth est sur la Vita, il est retiré.", "The controller goes through the Mac itself (virtual controller) or the AirVita Pad Wi-Fi adapter (\"Wi-Fi controller\" step). If the old Bluetooth controller plugin is on the Vita, it is removed.")
+                    : LT("La manette passe par l'adaptateur Wi-Fi AirVita Pad (étape « Manette Wi-Fi »). Si l'ancien plugin manette Bluetooth est sur la Vita, il est retiré.", "The controller goes through the AirVita Pad Wi-Fi adapter (\"Wi-Fi controller\" step). If the old Bluetooth controller plugin is on the Vita, it is removed."))
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(model.vitaDone ? L("Réinstaller sur la Vita", "Reinstall on the Vita") : L("Installer sur la Vita", "Install on the Vita")) { model.installOnVita() }
@@ -2398,6 +2403,11 @@ struct PadPage: View {
             .fixedSize(horizontal: false, vertical: true)
         Link(L("Carte testée : ESP32-S3 Mini (où l'acheter)", "Tested board: ESP32-S3 Mini (where to buy it)"),
              destination: URL(string: "https://amzn.eu/d/0eFrbOGb")!)
+        if model.virtualPadAvailable {
+            Label { LT("**Pas d'adaptateur ? Cette étape est facultative.** Le Mac sert lui-même de manette PS4 (manette virtuelle autorisée par Apple) dès que l'agent est installé : la Vita le trouve tout seul, sous le nom « <ton Mac> (Mac) ». L'adaptateur reste utile pour le mode sans box et, s'il est branché, c'est lui qui prend le relais.", "**No adapter? This step is optional.** The Mac itself acts as a PS4 controller (virtual controller authorized by Apple) once the agent is installed: the Vita finds it by itself, as \"<your Mac> (Mac)\". The adapter is still useful for the no-router mode and, when it is plugged in, it takes over.") } icon: { Image(systemName: "gamecontroller") }
+                .foregroundColor(.green)
+                .fixedSize(horizontal: false, vertical: true)
+        }
 
         if !model.padFirmwareAvailable {
             Label(L("Cette version de l'assistant ne contient pas le programme de l'adaptateur. Recompile-la avec make_release.sh.", "This version of the installer does not contain the adapter firmware. Rebuild it with make_release.sh."),

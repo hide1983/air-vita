@@ -57,6 +57,18 @@ jobs:
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           security find-identity -v -p codesigning "$KC"
 
+      # Optional: the Mac's virtual controller (AirVita Pad.app) needs the
+      # Developer ID provisioning profile of com.airvita.vpad holding Apple's
+      # Virtual HID authorization. Without it the installer ships without it
+      # (controller through the ESP32-S3 adapter only).
+      #   VPAD_PROVISION_PROFILE     base64 of the .provisionprofile
+      - name: Virtual controller provisioning profile (if the secret is set)
+        env:
+          PROFILE: ${{ secrets.VPAD_PROVISION_PROFILE }}
+        run: |
+          if [ -z "$PROFILE" ]; then echo "No profile secret: no Mac virtual controller."; exit 0; fi
+          echo "$PROFILE" | base64 --decode > AirVita/mac-agent/airvita-vpad.provisionprofile
+
       - name: Build everything (make_release.sh)
         env:
           VITASDK: /usr/local/vitasdk

@@ -19,3 +19,6 @@ AirVita/installer/.tools/
 
 # raw screenshots fetched from the Vita (not redacted)
 AirVita/docs/screenshots/vita/
+
+# Developer ID provisioning profile of AirVita Pad.app (CI: secret VPAD_PROVISION_PROFILE)
+*.provisionprofile

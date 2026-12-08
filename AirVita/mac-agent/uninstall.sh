@@ -12,4 +12,5 @@ t() { if [ "$AIRVITA_LANG" = en ]; then echo "$2"; else echo "$1"; fi; }
 PLIST="$HOME/Library/LaunchAgents/com.airvita.agent.plist"
 launchctl bootout "gui/$(id -u)/com.airvita.agent" 2>/dev/null || true
 rm -f "$PLIST" "$HOME/Library/Application Support/AirVita/airvita-agent" "$HOME/Library/Application Support/AirVita/airvita-vpad"
+rm -rf "$HOME/Library/Application Support/AirVita/AirVita Pad.app"
 t "airvita-agent désinstallé (apps.txt et tokens.txt sont gardés dans ~/Library/Application Support/AirVita)." "airvita-agent removed (apps.txt and tokens.txt are kept in ~/Library/Application Support/AirVita)."

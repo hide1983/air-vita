@@ -7,7 +7,7 @@
 Homebrew PS Vita qui transforme la console en **écran AirPlay pour le Mac** (recopie d'écran avec le son) et en **manette** pour les jeux du Mac.
 
 - **Recopie d'écran** : la Vita apparaît comme un écran AirPlay (« PS Vita ») dans le Centre de contrôle du Mac. Vidéo H.264 décodée par la puce de la Vita, son AAC-ELD / ALAC. On choisit depuis la Vita l'écran du Mac recopié, d'en faire un écran séparé, ou la **netteté maximale** (le Mac dessine à la taille de la Vita). Le bouton **« Réactif · 60 / Net · 30 »** choisit entre fluidité et netteté quand le débit est faible.
-- **Manette** : en Wi-Fi avec l'adaptateur **AirVita Pad** (ESP32-S3 branché sur le Mac, vu comme une manette PS4 filaire). Le Bluetooth de la Vita n'est pas utilisé : il partage la seule radio 2,4 GHz de la console avec le Wi-Fi de la recopie, qui la lui prend pendant des secondes entières (manette Bluetooth retirée en 1.04).
+- **Manette** : en Wi-Fi, avec **le Mac lui-même** comme manette PS4 virtuelle (1.09, autorisation Virtual HID d'Apple : aucun matériel en plus), ou avec l'adaptateur **AirVita Pad** (ESP32-S3 branché sur le Mac, vu comme une manette PS4 filaire ; nécessaire pour le mode sans box). Le Bluetooth de la Vita n'est pas utilisé : il partage la seule radio 2,4 GHz de la console avec le Wi-Fi de la recopie, qui la lui prend pendant des secondes entières (manette Bluetooth retirée en 1.04).
 - **Sans box, en déplacement** (1.05) : l'adaptateur a son **propre Wi-Fi** et sert aussi de **carte réseau USB** au Mac, sur la même prise ; la recopie et la manette passent alors par lui, sans routeur ni réglage sur le Mac. À la maison, il rejoint aussi la box. Dans AirVita, la **barre Wi-Fi** sous le titre fait passer la Vita d'un réseau à l'autre.
 - **Pilotage du Mac depuis la Vita** (agent du Mac) : lancer la recopie, ouvrir / fermer des applications, les afficher en plein écran sur la Vita.
 - **Jeu à distance** (*expérimental*) : client Moonlight intégré à AirVita, avec Sunshine sur le Mac (à la maison ou par Internet).
@@ -62,7 +62,7 @@ Pas de télémétrie, pas de compte, aucune donnée envoyée ailleurs. Fichiers 
 **Vérifier un téléchargement** — les fichiers des versions sont compilés par [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) à partir du code de la version, avec une attestation de provenance signée et `SHA256SUMS.txt` :
 
 ```sh
-gh attestation verify Installer-AirVita-01.08.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
+gh attestation verify Installer-AirVita-01.09.zip -R hide1983/air-vita   # compilé depuis ce dépôt ?
 shasum -a 256 -c SHA256SUMS.txt                                      # fichier intact ?
 ```
 
@@ -74,6 +74,10 @@ Chaque version donne aussi ses rapports [VirusTotal](https://www.virustotal.com)
 | `AirVita.vpk` | [rapport](https://www.virustotal.com/gui/file/7d46f5d72f2fc107f5e0ea1e5b9df58807a728ad92e4eff33a88eeda2fd120ec) |
 | `vita_ns_controller.skprx` | [rapport](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [rapport](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
+
+## Nouveautés de la version 1.09
+
+- **Le Mac sert de manette, sans matériel en plus** : Apple a accordé à AirVita l'autorisation *Virtual HID*. L'assistant installe maintenant `AirVita Pad.app` à côté de l'agent : le Mac crée une manette PS4 virtuelle alimentée par la Vita en Wi-Fi (même protocole et même appairage sécurisé que l'adaptateur), avec SIP et la sécurité du Mac activés. La Vita la trouve sous le nom « <ton Mac> (Mac) ». L'adaptateur ESP32-S3 reste utile pour le mode sans box et prend le relais quand il est branché. *Testé sur le Mac de l'auteur.*
 
 ## Nouveautés de la version 1.08
 

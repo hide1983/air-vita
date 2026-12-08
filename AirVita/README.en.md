@@ -114,9 +114,12 @@ app_fullscreen=1      # 0: do not put opened applications full screen
 auto_mirror=0         # 1: start mirroring when AirVita opens
 ```
 
-## Controller over Wi-Fi (ESP32-S3 adapter)
+## Controller over Wi-Fi (the Mac or the ESP32-S3 adapter)
 
-The Vita sends its buttons over Wi-Fi to a small ESP32-S3 adapter plugged into the Mac, which shows up as a wired PS4 controller. See [esp32-pad/README.en.md](esp32-pad/README.en.md); the installer programs the board. Without the adapter, mirroring works but there is no controller.
+The Vita sends its buttons over Wi-Fi, either:
+
+- **to the Mac itself** (1.09): `AirVita Pad.app`, installed with the agent, creates a virtual PS4 controller (same protocol as the adapter, the Vita sees it as "<Mac> (Mac)"). It uses the **Virtual HID** authorization Apple granted the project (`com.apple.developer.hid.virtual.device`, Developer ID provisioning profile of `com.airvita.vpad`): nothing to turn off on the Mac. To turn it off: `off` in `~/Library/Application Support/AirVita/virtualpad.txt`;
+- **to a small ESP32-S3 adapter** plugged into the Mac, which shows up as a wired PS4 controller. See [esp32-pad/README.en.md](esp32-pad/README.en.md); the installer programs the board. It is still needed for the no-router mode; when it is plugged in, the Mac's virtual controller stays silent and lets it answer.
 
 ## Opening Mac applications from the Vita
 
@@ -179,7 +182,7 @@ AirPlay mirroring only works on the home network (the Mac connects to the Vita).
 
 - **Picture and sound**: [Sunshine](https://github.com/LizardByte/Sunshine) on the Mac, Moonlight client **built into AirVita** (`src/moonlight.c`, with [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) and the `libgamestream` of [moonlight-embedded](https://github.com/moonlight-stream/moonlight-embedded) in `third_party/`). The Vita connects to the Mac: away from home, forward Sunshine's ports on the router to the Mac (TCP 47984, 47989, 48010; UDP 47998-48000, 48002, 48010), or let Sunshine open them (UPnP).
 - **On the Vita**: the **Remote play** tile. Choose **Home** (the Mac found by the agent) or **Internet** (`remote_pad_host`), pair with the code shown, list of Sunshine's games, then the game full screen: video through the same hardware decoder as AirPlay, Opus sound through ffmpeg, the screen is a mouse (slide, touch = click, two fingers = right click). SELECT + START (2 s) goes back to AirVita (the game keeps running on the Mac; "Quit the game" stops it). The "Moonlight app" button opens the separate application, as a fallback.
-- **Buttons**: Sunshine cannot create a controller on macOS. The buttons go through the ESP32-S3 adapter plugged into the Mac. With the separate Moonlight application, the `remote-pad/` plugin (`airvita_remote_pad.suprx`, taiHEN sections `*XYZZ00002` and `*VMOON0001`) sends the buttons to the adapter; remotely it sends them to `remote_pad_host:remote_pad_port` (UDP port forwarded by the router to the adapter).
+- **Buttons**: Sunshine cannot create a controller on macOS. The buttons go through the Mac's virtual controller (`AirVita Pad.app`) or the ESP32-S3 adapter; remotely, forward UDP port 47820 to the Mac or to the adapter. With the separate Moonlight application, the `remote-pad/` plugin (`airvita_remote_pad.suprx`, taiHEN sections `*XYZZ00002` and `*VMOON0001`) sends the buttons to the adapter; remotely it sends them to `remote_pad_host:remote_pad_port` (UDP port forwarded by the router to the adapter).
 - **Automatic pairing**: at home, AirVita asks the agent (`SUNPIN`) to type the code into Sunshine through its API (`https://localhost:47990/api/pin`), with the Sunshine login saved by the installer in `~/Library/Application Support/AirVita/sunshine.netrc`.
 - **Building**: `vdpm curl expat` is needed (besides ffmpeg). Without them, AirVita builds without the built-in client and the page says so.
 

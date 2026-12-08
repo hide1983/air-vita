@@ -114,9 +114,12 @@ app_fullscreen=1      # 0 : ne pas mettre en plein écran les applications ouver
 auto_mirror=0         # 1 : lancer la recopie à l'ouverture d'AirVita
 ```
 
-## Manette par le Wi-Fi (adaptateur ESP32-S3)
+## Manette par le Wi-Fi (le Mac ou l'adaptateur ESP32-S3)
 
-La Vita envoie ses touches par le Wi-Fi à un petit adaptateur ESP32-S3 branché sur le Mac, qui se présente comme une manette PS4 filaire. Voir [esp32-pad/README.md](esp32-pad/README.md) ; l'assistant programme la carte. Sans l'adaptateur, la recopie marche mais il n'y a pas de manette.
+La Vita envoie ses touches par le Wi-Fi, au choix :
+
+- **au Mac lui-même** (1.09) : `AirVita Pad.app`, installée avec l'agent, crée une manette PS4 virtuelle (même protocole que l'adaptateur, la Vita la voit sous le nom « <Mac> (Mac) »). Elle utilise l'autorisation **Virtual HID** accordée par Apple au projet (`com.apple.developer.hid.virtual.device`, profil d'approvisionnement Developer ID de `com.airvita.vpad`) : rien à désactiver sur le Mac. Pour la couper : `off` dans `~/Library/Application Support/AirVita/virtualpad.txt` ;
+- **à un petit adaptateur ESP32-S3** branché sur le Mac, qui se présente comme une manette PS4 filaire. Voir [esp32-pad/README.md](esp32-pad/README.md) ; l'assistant programme la carte. Il reste nécessaire pour le mode sans box ; quand il est branché, la manette virtuelle du Mac se tait et lui laisse la place.
 
 ## Ouvrir des applications du Mac depuis la Vita
 
@@ -179,7 +182,7 @@ La recopie AirPlay ne marche que sur le réseau de la maison (c'est le Mac qui s
 
 - **Image et son** : [Sunshine](https://github.com/LizardByte/Sunshine) sur le Mac, client Moonlight **intégré à AirVita** (`src/moonlight.c`, avec [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) et la `libgamestream` de [moonlight-embedded](https://github.com/moonlight-stream/moonlight-embedded) dans `third_party/`). C'est la Vita qui se connecte au Mac : hors de chez soi, il suffit de rediriger les ports de Sunshine sur la box vers le Mac (TCP 47984, 47989, 48010 ; UDP 47998-48000, 48002, 48010), ou de laisser Sunshine les ouvrir (UPnP).
 - **Sur la Vita** : la tuile **Jouer à distance**. Choix **Maison** (le Mac trouvé par l'agent) ou **Internet** (`remote_pad_host`), appairage avec le code affiché, liste des jeux de Sunshine, puis le jeu en plein écran : vidéo par le même décodeur matériel qu'AirPlay, son Opus par ffmpeg, l'écran sert de souris (glisser, toucher = clic, deux doigts = clic droit). SELECT + START (2 s) revient à AirVita (le jeu continue sur le Mac ; « Fermer le jeu » l'arrête). Le bouton « Appli Moonlight » ouvre l'application séparée, en secours.
-- **Boutons** : Sunshine ne sait pas créer de manette sur macOS. Les touches passent par l'adaptateur ESP32-S3 branché au Mac. Avec l'application Moonlight séparée, le plugin `remote-pad/` (`airvita_remote_pad.suprx`, sections `*XYZZ00002` et `*VMOON0001` de taiHEN) envoie les touches à l'adaptateur ; à distance il les envoie à `remote_pad_host:remote_pad_port` (port UDP redirigé par la box vers l'adaptateur).
+- **Boutons** : Sunshine ne sait pas créer de manette sur macOS. Les touches passent par la manette virtuelle du Mac (`AirVita Pad.app`) ou par l'adaptateur ESP32-S3 ; à distance, rediriger le port UDP 47820 vers le Mac ou vers l'adaptateur. Avec l'application Moonlight séparée, le plugin `remote-pad/` (`airvita_remote_pad.suprx`, sections `*XYZZ00002` et `*VMOON0001` de taiHEN) envoie les touches à l'adaptateur ; à distance il les envoie à `remote_pad_host:remote_pad_port` (port UDP redirigé par la box vers l'adaptateur).
 - **Appairage automatique** : à la maison, AirVita demande à l'agent (`SUNPIN`) de taper le code dans Sunshine par son API (`https://localhost:47990/api/pin`), avec l'identifiant Sunshine enregistré par l'assistant dans `~/Library/Application Support/AirVita/sunshine.netrc`.
 - **Compilation** : il faut `vdpm curl expat` (en plus de ffmpeg). Sans eux, AirVita se compile sans le client intégré et la page l'indique.
 

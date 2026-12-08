@@ -7,7 +7,7 @@
 PS Vita homebrew that turns the console into an **AirPlay display for the Mac** (screen mirroring with sound) and a **controller** for the Mac's games.
 
 - **Screen mirroring**: the Vita shows up as an AirPlay display ("PS Vita") in the Mac's Control Center. H.264 video decoded by the Vita's chip, AAC-ELD / ALAC sound. From the Vita, choose which Mac screen is mirrored, make it a separate display, or pick **maximum sharpness** (the Mac draws at the Vita's size). The **"Fast · 60 / Sharp · 30"** button chooses between smoothness and sharpness when the bitrate is low.
-- **Controller**: over Wi-Fi with the **AirVita Pad** adapter (ESP32-S3 plugged into the Mac, seen as a wired PS4 controller). The Vita's Bluetooth is not used: it shares the console's only 2.4 GHz radio with the Wi-Fi of the mirroring, which takes it away for seconds at a time (Bluetooth controller removed in 1.04).
+- **Controller**: over Wi-Fi, with **the Mac itself** as a virtual PS4 controller (1.09, Apple's Virtual HID authorization: no extra hardware), or with the **AirVita Pad** adapter (ESP32-S3 plugged into the Mac, seen as a wired PS4 controller; needed for the no-router mode). The Vita's Bluetooth is not used: it shares the console's only 2.4 GHz radio with the Wi-Fi of the mirroring, which takes it away for seconds at a time (Bluetooth controller removed in 1.04).
 - **No router, travelling** (1.05): the adapter has its **own Wi-Fi** and is also a **USB network card** for the Mac, on the same plug; mirroring and the controller then go through it, with no router and nothing to set on the Mac. At home, it also joins the router. In AirVita, the **Wi-Fi bar** under the title moves the Vita from one network to the other.
 - **Driving the Mac from the Vita** (Mac agent): start mirroring, open / quit applications, show them full screen on the Vita.
 - **Remote play** (*experimental*): Moonlight client built into AirVita, with Sunshine on the Mac (at home or over the Internet).
@@ -62,7 +62,7 @@ No telemetry, no account, no data sent anywhere else. Files on the Mac: `~/Libra
 **Checking a download** — release files are built by [GitHub Actions](https://github.com/hide1983/air-vita/actions/workflows/release.yml) from the release's source, with a signed build provenance attestation and `SHA256SUMS.txt`:
 
 ```sh
-gh attestation verify Installer-AirVita-01.08.zip -R hide1983/air-vita   # built from this repository?
+gh attestation verify Installer-AirVita-01.09.zip -R hide1983/air-vita   # built from this repository?
 shasum -a 256 -c SHA256SUMS.txt                                      # file unchanged?
 ```
 
@@ -74,6 +74,10 @@ Each release also links its [VirusTotal](https://www.virustotal.com) reports. A 
 | `AirVita.vpk` | [report](https://www.virustotal.com/gui/file/7d46f5d72f2fc107f5e0ea1e5b9df58807a728ad92e4eff33a88eeda2fd120ec) |
 | `vita_ns_controller.skprx` | [report](https://www.virustotal.com/gui/file/e78c7d5c39bba8686354ae2e7afddb74a4b93bf422e88ee33013fdefabdb603a) |
 | `airvita_remote_pad.suprx` | [report](https://www.virustotal.com/gui/file/08ec339fde4dfcd1f27576758c6acda27a5f59553e074d79f0108dd628817276) |
+
+## What's new in 1.09
+
+- **The Mac is the controller, no extra hardware**: Apple granted AirVita the *Virtual HID* authorization. The installer now puts `AirVita Pad.app` next to the agent: the Mac creates a virtual PS4 controller fed by the Vita over Wi-Fi (same protocol and secure pairing as the adapter), with SIP and the Mac's security left on. The Vita finds it as "<your Mac> (Mac)". The ESP32-S3 adapter stays useful for the no-router mode, and takes over when it is plugged in. *Tested on the author's Mac.*
 
 ## What's new in 1.08
 

@@ -18,8 +18,11 @@
 #   NOTARY_PROFILE=...    profil créé avec notarytool store-credentials       [airvita]
 #   NOTARY_APPLE_ID, NOTARY_PASSWORD, NOTARY_TEAM_ID : à la place du profil
 #                         (GitHub Actions : secrets du dépôt)
-#   VPAD=ON|OFF           manette virtuelle du Mac (airvita-vpad), en attente
-#                         de l'autorisation d'Apple                           [OFF]
+#   VPAD=AUTO|ON|OFF      manette virtuelle du Mac (AirVita Pad.app). AUTO : si
+#                         Developer ID + profil d'approvisionnement (Virtual
+#                         HID) ; ON sans profil : ad hoc (SIP désactivé) [AUTO]
+#   VPAD_PROFILE=...      profil Developer ID de com.airvita.vpad
+#                         [mac-agent/airvita-vpad.provisionprofile]
 #
 # Builds everything (AirVita, controller plugins, Mac agent, installer) and makes
 # "Installer AirVita.app" + a .zip to share. Same options as above.
@@ -250,13 +253,11 @@ step "4/6 $(t "Agent du Mac" "Mac agent") (Intel + Apple Silicon)"
     "$AIRVITA/mac-agent/airvita-agent.c" "$AIRVITA/mac-agent/airvita-window.m" "$AIRVITA/mac-agent/airvita-mirror.m" "$AIRVITA/mac-agent/airvita-screens.m" "$AIRVITA/mac-agent/airvita-menubar.m" \
     "$AIRVITA/common/avsec.c" \
     -framework AppKit -framework ApplicationServices
-VPAD="${VPAD:-OFF}"
+VPAD="${VPAD:-AUTO}"
+VPAD_PROFILE="${VPAD_PROFILE:-$AIRVITA/mac-agent/airvita-vpad.provisionprofile}"
 [ -f "$AIRVITA/mac-agent/airvita-vpad.m" ] || VPAD=OFF
-if [ "$VPAD" = ON ]; then
-    /usr/bin/xcrun clang -O2 -Wall -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 \
-        -I"$AIRVITA/common" -o "$WORK/airvita-vpad" "$AIRVITA/mac-agent/airvita-vpad.m" "$AIRVITA/common/avsec.c" \
-        -framework Foundation -framework IOKit
-fi
+[ -f "$VPAD_PROFILE" ] || VPAD_PROFILE=""
+# AirVita Pad.app is built and signed with the rest, below (it needs SIGN_ID)
 
 step "5/6 $(t "Assistant d'installation" "Installer")"
 SWIFT_SRC="$HERE/AirVitaInstaller.swift"
@@ -273,7 +274,6 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$WORK/installer" "$APP/Contents/MacOS/Installer AirVita"
 cp "$VPK" "$APP/Contents/Resources/AirVita.vpk"
 cp "$WORK/airvita-agent" "$APP/Contents/Resources/"
-[ "$VPAD" = ON ] && cp "$WORK/airvita-vpad" "$APP/Contents/Resources/"
 cp "$AIRVITA/remote-pad/build/airvita_remote_pad.suprx" "$APP/Contents/Resources/"
 if [ -n "$PAD_BIN" ]; then
     cp "$PAD_BIN" "$APP/Contents/Resources/airvita_pad.bin"
@@ -363,10 +363,22 @@ fi
 sign() { codesign "${SIGN_OPTS[@]}" "$@"; }
 
 sign "$APP/Contents/Resources/airvita-agent"
-# virtual controller: needs Apple's virtual HID authorization (or SIP/AMFI off),
-# otherwise macOS stops it at launch and the agent uses the adapter only
-if [ "$VPAD" = ON ]; then
-    sign --entitlements "$AIRVITA/mac-agent/airvita-vpad.entitlements" "$APP/Contents/Resources/airvita-vpad"
+# virtual controller: AirVita Pad.app (Contents/Helpers) with the Developer ID
+# provisioning profile holding Apple's Virtual HID authorization
+rm -rf "$APP/Contents/Helpers"
+if [ "$VPAD" != OFF ]; then
+    if [ "$SIGN_ID" != - ] && [ -n "$VPAD_PROFILE" ]; then
+        mkdir -p "$APP/Contents/Helpers"
+        AIRVITA_LANG=$AIRVITA_LANG VPAD_VERSION="$VERSION" \
+            bash "$AIRVITA/mac-agent/build-vpad.sh" "$APP/Contents/Helpers" "$SIGN_ID" "$VPAD_PROFILE"
+    elif [ "$VPAD" = ON ]; then
+        mkdir -p "$APP/Contents/Helpers"
+        AIRVITA_LANG=$AIRVITA_LANG VPAD_VERSION="$VERSION" \
+            bash "$AIRVITA/mac-agent/build-vpad.sh" "$APP/Contents/Helpers" -
+    else
+        t "(manette virtuelle du Mac non incluse : profil d'approvisionnement ou Developer ID absent)" \
+          "(Mac virtual controller not included: no provisioning profile or Developer ID)"; echo
+    fi
 fi
 if [ -d "$APP/Contents/Resources/esptool" ]; then
     # every Mach-O program or library inside esptool's folder

@@ -21,7 +21,7 @@ $Here = $PSScriptRoot
 $AirVita = Split-Path $Here -Parent
 $Repo = Split-Path $AirVita -Parent
 
-# ---- version: AirVita/CMakeLists.txt (VITA_VERSION "01.08" -> 1.08)
+# ---- version: AirVita/CMakeLists.txt (VITA_VERSION "01.09" -> 1.09)
 $m = Select-String -Path "$AirVita/CMakeLists.txt" -Pattern 'VITA_VERSION\s+"0*([0-9]+)\.([0-9]+)"' | Select-Object -First 1
 if (-not $m) { throw 'VITA_VERSION not found in AirVita/CMakeLists.txt' }
 $Version = "$($m.Matches[0].Groups[1].Value).$($m.Matches[0].Groups[2].Value)"

@@ -35,7 +35,7 @@ On Windows there is no agent to find the PC: the assistant writes its address in
 **With GitHub Actions (recommended)**:
 
 - for each published release, `release.yml` (job `windows`) builds it from the macOS job's files and attaches it to the release, with `SHA256SUMS-windows.txt` and a provenance attestation;
-- for a release already published: *Actions* tab > **Windows installer** > *Run workflow*, give the tag (`v1.08`), tick *attach* to add it to the release.
+- for a release already published: *Actions* tab > **Windows installer** > *Run workflow*, give the tag (`v1.09`), tick *attach* to add it to the release.
 
 **By hand** (Windows, macOS or Linux, with the .NET 8 SDK and NSIS):
 

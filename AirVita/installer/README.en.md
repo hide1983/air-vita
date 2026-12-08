@@ -36,12 +36,14 @@ cd ~/airplayvita/AirVita/installer
 bash make_release.sh
 ```
 
-The script builds the plugin, AirVita, the Moonlight plugin, the ESP32-S3 adapter firmware (built with ESP-IDF 5.3 when `IDF_PATH` is set, otherwise the prebuilt image `esp32-pad/adapter/prebuilt/airvita_pad.bin`; `esptool` comes from an Arduino ESP32 install if there is one, otherwise it is downloaded from Espressif into `installer/.tools`), the agent (Intel + Apple Silicon) and the installer, then makes:
+The script builds the plugin, AirVita, the Moonlight plugin, the ESP32-S3 adapter firmware (built with ESP-IDF 5.3 when `IDF_PATH` is set, otherwise the prebuilt image `esp32-pad/adapter/prebuilt/airvita_pad.bin`; `esptool` comes from an Arduino ESP32 install if there is one, otherwise it is downloaded from Espressif into `installer/.tools`), the agent (Intel + Apple Silicon), the Mac's virtual controller `AirVita Pad.app` (see below) and the installer, then makes:
 
 - `dist/Installer AirVita.app`
 - `dist/Installer-AirVita-<version>.zip` ← the file to share
 
 The script's messages follow the macOS language (`AIRVITA_LANG=fr` or `AIRVITA_LANG=en` to force it).
+
+**Mac virtual controller (`AirVita Pad.app`)**: it is included only with a Developer ID certificate and the provisioning profile of the `com.airvita.vpad` identifier carrying Apple's Virtual HID authorization, placed in `mac-agent/airvita-vpad.provisionprofile` (or given by `VPAD_PROFILE`). That file is not in the repository; on GitHub Actions it comes from the `VPAD_PROVISION_PROFILE` secret (base64). The bundle goes into `Installer AirVita.app/Contents/Helpers/` and the installer copies it next to the agent. `VPAD=OFF` to leave it out, `VPAD=ON` without a profile for an ad hoc build (Macs with SIP off only).
 
 Options: `DS4=OFF bash make_release.sh` for a "Pro Controller" plugin instead of a "PS4 controller", `KERNEL_INPUT=OFF` to turn the controller off outside AirVita, `PAD_FIRMWARE=OFF` to skip the adapter firmware (the "AirVita Pad adapter" step then says so).
 

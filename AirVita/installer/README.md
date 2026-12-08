@@ -36,12 +36,14 @@ cd ~/airplayvita/AirVita/installer
 bash make_release.sh
 ```
 
-Le script compile le plugin, AirVita, le plugin pour Moonlight, le programme de l'adaptateur ESP32-S3 (compilé avec ESP-IDF 5.3 si `IDF_PATH` est défini, sinon l'image précompilée `esp32-pad/adapter/prebuilt/airvita_pad.bin` ; `esptool` vient d'une installation Arduino ESP32 s'il y en a une, sinon il est téléchargé chez Espressif dans `installer/.tools`), l'agent (Intel + Apple Silicon) et l'assistant, puis produit :
+Le script compile le plugin, AirVita, le plugin pour Moonlight, le programme de l'adaptateur ESP32-S3 (compilé avec ESP-IDF 5.3 si `IDF_PATH` est défini, sinon l'image précompilée `esp32-pad/adapter/prebuilt/airvita_pad.bin` ; `esptool` vient d'une installation Arduino ESP32 s'il y en a une, sinon il est téléchargé chez Espressif dans `installer/.tools`), l'agent (Intel + Apple Silicon), la manette virtuelle du Mac `AirVita Pad.app` (voir plus bas) et l'assistant, puis produit :
 
 - `dist/Installer AirVita.app`
 - `dist/Installer-AirVita-<version>.zip` ← le fichier à partager
 
 Les messages du script suivent la langue de macOS (`AIRVITA_LANG=fr` ou `AIRVITA_LANG=en` pour la forcer).
+
+**Manette virtuelle du Mac (`AirVita Pad.app`)** : elle est incluse seulement avec un certificat Developer ID et le profil d'approvisionnement de l'identifiant `com.airvita.vpad` qui porte l'autorisation Virtual HID d'Apple, posé dans `mac-agent/airvita-vpad.provisionprofile` (ou indiqué par `VPAD_PROFILE`). Ce fichier n'est pas dans le dépôt ; sur GitHub Actions, il vient du secret `VPAD_PROVISION_PROFILE` (base64). Le paquet est placé dans `Installer AirVita.app/Contents/Helpers/` et copié par l'assistant à côté de l'agent. `VPAD=OFF` pour s'en passer, `VPAD=ON` sans profil pour une version ad hoc (Mac avec SIP désactivé seulement).
 
 Options : `DS4=OFF bash make_release.sh` pour un plugin « Pro Controller » au lieu de « manette PS4 », `KERNEL_INPUT=OFF` pour désactiver la manette hors d'AirVita, `PAD_FIRMWARE=OFF` pour ne pas compiler le programme de l'adaptateur (l'étape « Adaptateur AirVita Pad » l'indique alors).
 

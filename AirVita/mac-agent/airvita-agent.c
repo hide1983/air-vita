@@ -1345,7 +1345,7 @@ static void *udp_thread(void *arg)
 }
 
 /* ------------------------------------------------------------------ */
-/* virtual controller (airvita-vpad, next to this program)            */
+/* virtual controller (AirVita Pad.app, next to this program)         */
 /* ------------------------------------------------------------------ */
 
 /* The Mac plays the part of the AirVita Pad adapter when macOS allows virtual
@@ -1394,7 +1394,12 @@ static void *vpad_thread(void *arg)
     snprintf(path, sizeof(path), "%s", self_path);
     char *slash = strrchr(path, '/');
     if (!slash) return NULL;
-    snprintf(slash + 1, sizeof(path) - (size_t) (slash + 1 - path), "airvita-vpad");
+    /* "AirVita Pad.app" (signed with Apple's provisioning profile), else the
+     * bare program of older installs / development (SIP and AMFI off) */
+    size_t room = sizeof(path) - (size_t) (slash + 1 - path);
+    snprintf(slash + 1, room, "AirVita Pad.app/Contents/MacOS/airvita-vpad");
+    if (access(path, X_OK) != 0)
+        snprintf(slash + 1, room, "airvita-vpad");
     if (access(path, X_OK) != 0) {
         logmsg("no airvita-vpad next to the agent: controller through the AirVita Pad adapter only");
         set_vpad_state(3);
@@ -1414,8 +1419,9 @@ static void *vpad_thread(void *arg)
         int st = 0;
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
         if (WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL && time(NULL) - start < 5) {
-            logmsg("airvita-vpad stopped by macOS at launch (no Apple authorization for virtual "
-                   "controllers): controller through the AirVita Pad adapter only");
+            logmsg("airvita-vpad stopped by macOS at launch (Apple authorization for virtual "
+                   "controllers missing, or provisioning profile expired / not matching): "
+                   "controller through the AirVita Pad adapter only");
             set_vpad_state(4);
             return NULL;
         }

@@ -25,16 +25,23 @@ mkdir -p "$DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 /usr/bin/xcrun clang -O2 -Wall -fobjc-arc -I../common -o "$DIR/airvita-agent" airvita-agent.c airvita-window.m airvita-mirror.m airvita-screens.m airvita-menubar.m ../common/avsec.c \
     -framework AppKit -framework ApplicationServices
 t "Compilé : $DIR/airvita-agent" "Built: $DIR/airvita-agent"
-# virtual controller: works only where macOS accepts the entitlement (Apple's
-# authorization, or SIP/AMFI off); elsewhere the agent goes on without it
-# (off by default until Apple grants it: VPAD=ON bash install.sh)
-if [ "${VPAD:-OFF}" = ON ] && [ -f airvita-vpad.m ]; then
-    /usr/bin/xcrun clang -O2 -Wall -fobjc-arc -I../common -o "$DIR/airvita-vpad" airvita-vpad.m ../common/avsec.c \
-        -framework Foundation -framework IOKit
-    codesign --force -s - --entitlements airvita-vpad.entitlements "$DIR/airvita-vpad"
-    t "Compilé : $DIR/airvita-vpad (manette virtuelle)" "Built: $DIR/airvita-vpad (virtual controller)"
-else
-    rm -f "$DIR/airvita-vpad"
+# virtual controller (AirVita Pad.app). VPAD=AUTO (default): built when a
+# Developer ID certificate and the provisioning profile holding Apple's Virtual
+# HID authorization are there (airvita-vpad.provisionprofile here, or VPAD_PROFILE).
+# VPAD=ON without a profile: ad hoc, only for Macs with SIP/AMFI off. VPAD=OFF: none.
+VPAD="${VPAD:-AUTO}"
+VPAD_PROFILE="${VPAD_PROFILE:-$PWD/airvita-vpad.provisionprofile}"
+SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ { print $2; exit }')}"
+rm -rf "$DIR/airvita-vpad" "$DIR/AirVita Pad.app"
+if [ "$VPAD" != OFF ] && [ -f airvita-vpad.m ]; then
+    if [ -n "$SIGN_ID" ] && [ -f "$VPAD_PROFILE" ]; then
+        AIRVITA_LANG=$AIRVITA_LANG VPAD_ARCHS="-arch $(uname -m)" bash build-vpad.sh "$DIR" "$SIGN_ID" "$VPAD_PROFILE"
+    elif [ "$VPAD" = ON ]; then
+        AIRVITA_LANG=$AIRVITA_LANG VPAD_ARCHS="-arch $(uname -m)" bash build-vpad.sh "$DIR" -
+    else
+        t "Manette virtuelle non compilée (profil ou certificat Developer ID absent)." \
+          "Virtual controller not built (no profile or Developer ID certificate)."
+    fi
 fi
 
 cat > "$PLIST" <<PLIST
